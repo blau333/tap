@@ -12,7 +12,7 @@ pub async fn init(database_url: &str) -> anyhow::Result<MySqlPool> {
     }
 
     migrate(&pool).await?;
-    seed_developer_account(&pool).await?;
+    seed_demo_accounts(&pool).await?;
 
     sqlx::query("DELETE FROM sessions WHERE expires_at < NOW()")
         .execute(&pool)
@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS posts (
     icon_key    VARCHAR(32) NOT NULL,
     title       VARCHAR(160) NOT NULL DEFAULT '',
     body        TEXT NOT NULL,
-    media_url   TEXT NOT NULL DEFAULT '',
+    media_url   MEDIUMTEXT NOT NULL DEFAULT '',
     media_type  VARCHAR(8) NOT NULL DEFAULT '',
     likes       INT NOT NULL DEFAULT 0,
     comments    INT NOT NULL DEFAULT 0,
@@ -128,6 +128,15 @@ CREATE TABLE IF NOT EXISTS conversations (
     CONSTRAINT fk_conversations_owner FOREIGN KEY (owner_user_id) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS conversation_typing (
+    conversation_id BIGINT NOT NULL,
+    user_id         BIGINT NOT NULL,
+    typing_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (conversation_id, user_id),
+    CONSTRAINT fk_conversation_typing_conversation FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+    CONSTRAINT fk_conversation_typing_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS comments (
     id          BIGINT PRIMARY KEY AUTO_INCREMENT,
     post_id     BIGINT NOT NULL,
@@ -147,7 +156,7 @@ CREATE TABLE IF NOT EXISTS messages (
     nonce           VARCHAR(32) NOT NULL DEFAULT '',
     reaction        VARCHAR(16) NOT NULL DEFAULT '',
     media_type      VARCHAR(64) NOT NULL DEFAULT '',
-    media_url       TEXT NOT NULL DEFAULT '',
+    media_url       MEDIUMTEXT NOT NULL DEFAULT '',
     poll_id         BIGINT NULL DEFAULT NULL,
     created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY idx_messages_poll_id (poll_id),
@@ -240,6 +249,20 @@ CREATE TABLE IF NOT EXISTS blocks (
     PRIMARY KEY (blocker_user_id, blocked_user_id),
     CONSTRAINT fk_blocks_blocker FOREIGN KEY (blocker_user_id) REFERENCES users(id) ON DELETE CASCADE,
     CONSTRAINT fk_blocks_blocked FOREIGN KEY (blocked_user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS content_reports (
+    id              BIGINT PRIMARY KEY AUTO_INCREMENT,
+    reporter_user_id BIGINT NOT NULL,
+    target_type     VARCHAR(16) NOT NULL,
+    target_id       BIGINT NOT NULL,
+    reason          VARCHAR(32) NOT NULL,
+    details         VARCHAR(1000) NOT NULL DEFAULT '',
+    status          VARCHAR(16) NOT NULL DEFAULT 'pending',
+    created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_content_reports_reporter_target (reporter_user_id, target_type, target_id),
+    KEY idx_content_reports_status_created (status, created_at),
+    CONSTRAINT fk_content_reports_reporter FOREIGN KEY (reporter_user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS post_stories (
@@ -371,8 +394,11 @@ async fn migrate(pool: &MySqlPool) -> anyhow::Result<()> {
     }
 
     ensure_column(pool, "posts", "title", "title VARCHAR(160) NOT NULL DEFAULT '' AFTER icon_key").await?;
-    ensure_column(pool, "posts", "media_url", "media_url TEXT NOT NULL AFTER body").await?;
+    ensure_column(pool, "posts", "media_url", "media_url MEDIUMTEXT NOT NULL DEFAULT '' AFTER body").await?;
     ensure_column(pool, "posts", "media_type", "media_type VARCHAR(8) NOT NULL DEFAULT '' AFTER media_url").await?;
+    sqlx::query("ALTER TABLE posts MODIFY COLUMN media_url MEDIUMTEXT NOT NULL DEFAULT ''")
+        .execute(pool)
+        .await?;
 
     // Rewrite legacy picsum.photos image links (unreachable from some networks)
     // to locally bundled photos.
@@ -435,12 +461,15 @@ async fn migrate(pool: &MySqlPool) -> anyhow::Result<()> {
     ensure_column(pool, "messages", "encrypted", "encrypted TINYINT NOT NULL DEFAULT 0 AFTER body").await?;
     ensure_column(pool, "messages", "nonce", "nonce VARCHAR(32) NOT NULL DEFAULT '' AFTER encrypted").await?;
     ensure_column(pool, "messages", "media_type", "media_type VARCHAR(64) NOT NULL DEFAULT '' AFTER reaction").await?;
-    ensure_column(pool, "messages", "media_url", "media_url TEXT NOT NULL DEFAULT '' AFTER media_type").await?;
+    ensure_column(pool, "messages", "media_url", "media_url MEDIUMTEXT NOT NULL DEFAULT '' AFTER media_type").await?;
     ensure_column(pool, "messages", "poll_id", "poll_id BIGINT NULL DEFAULT NULL AFTER media_url").await?;
     ensure_column(pool, "conversations", "last_nonce", "last_nonce VARCHAR(32) NOT NULL DEFAULT '' AFTER last_message").await?;
 
     // Widen media_type so it can hold full MIME strings ("audio/webm;codecs=opus").
     sqlx::query("ALTER TABLE messages MODIFY COLUMN media_type VARCHAR(64) NOT NULL DEFAULT ''")
+        .execute(pool)
+        .await?;
+    sqlx::query("ALTER TABLE messages MODIFY COLUMN media_url MEDIUMTEXT NOT NULL DEFAULT ''")
         .execute(pool)
         .await?;
 
@@ -660,21 +689,45 @@ async fn seed_stories(pool: &MySqlPool) -> anyhow::Result<()> {
 
 const DEMO_PASSWORD_HASH: &str = "3411b3ee48daf3b99cd312b15e64bb75f2c6e2f85540050f6afedce857ee76ad";
 
-async fn seed_developer_account(pool: &MySqlPool) -> anyhow::Result<()> {
-    let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM users WHERE email = 'developer@kolo.demo')",
-    )
-    .fetch_one(pool)
-    .await?;
+async fn seed_demo_accounts(pool: &MySqlPool) -> anyhow::Result<()> {
+    let accounts = [
+        (
+            "Developer",
+            "developer@kolo.demo",
+            "@developer",
+            "DEV",
+            "Тестовый аккаунт разработчика.",
+        ),
+        (
+            "Alex Morgan",
+            "alex@kolo.demo",
+            "@alex",
+            "AM",
+            "Демо-аккаунт для проверки приложения.",
+        ),
+    ];
 
-    if !exists {
-        sqlx::query(
-            "INSERT INTO users (name, email, handle, avatar_initials, bio, friends, password_hash, email_verified)
-             VALUES ('Developer', 'developer@kolo.demo', '@developer', 'DEV', 'Тестовый аккаунт разработчика.', 0, ?, 1)",
-        )
-        .bind(DEMO_PASSWORD_HASH)
-        .execute(pool)
-        .await?;
+    for (name, email, handle, initials, bio) in accounts {
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE email = ?)")
+                .bind(email)
+                .fetch_one(pool)
+                .await?;
+
+        if !exists {
+            sqlx::query(
+                "INSERT INTO users (name, email, handle, avatar_initials, bio, friends, password_hash, email_verified)
+                 VALUES (?, ?, ?, ?, ?, 0, ?, 1)",
+            )
+            .bind(name)
+            .bind(email)
+            .bind(handle)
+            .bind(initials)
+            .bind(bio)
+            .bind(DEMO_PASSWORD_HASH)
+            .execute(pool)
+            .await?;
+        }
     }
 
     Ok(())

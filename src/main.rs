@@ -36,7 +36,10 @@ async fn main() -> anyhow::Result<()> {
         .route("/resend", post(handlers::resend_verification))
         .route("/app", get(handlers::app_page))
         .route("/api/bootstrap", get(api::bootstrap))
-        .route("/api/posts", post(api::create_post))
+        .route(
+            "/api/posts",
+            post(api::create_post).layer(DefaultBodyLimit::max(18 * 1024 * 1024)),
+        )
         .route("/api/polls/:id", get(polls::get))
         .route("/api/polls/:id/vote", post(polls::vote))
         .route("/api/posts/:id/vote", post(api::vote))
@@ -45,6 +48,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/posts/:id/comments", post(api::add_comment))
         .route("/api/comments/:id/like", post(api::like_comment))
         .route("/api/posts/:id/story", post(api::add_story))
+        .route("/api/reports", post(api::create_report))
+        .route("/api/admin/reports", get(api::admin_reports))
+        .route("/api/admin/users/:id", delete(api::admin_delete_user))
         .route("/api/boards", get(boards::list).post(boards::create))
         .route("/api/boards/:id", get(boards::get))
         .route("/api/boards/:id/posts", post(boards::create_post))
@@ -76,6 +82,10 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/profile", post(api::update_profile))
         .route("/api/interests", post(api::save_interests))
         .route("/api/conversations/start", post(api::start_conversation))
+        .route(
+            "/api/conversations/:id/typing",
+            get(api::get_conversation_typing).post(api::signal_conversation_typing),
+        )
         .route("/api/conversations/:id/read", post(api::mark_conversation_read))
         .route("/api/conversations/:id/messages", post(api::send_message))
         .route("/api/conversations/:id/keys", get(api::get_conversation_keys).post(api::upsert_conversation_keys))

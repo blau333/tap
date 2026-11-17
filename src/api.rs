@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
+use base64::Engine;
 use chrono::{NaiveDateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -12,8 +13,64 @@ use crate::auth::ApiUser;
 
 type ApiResult = Result<Json<Value>, (StatusCode, String)>;
 
+const MAX_POST_PHOTOS: usize = 10;
+const MAX_POST_PHOTO_BYTES: usize = 8 * 1024 * 1024;
+const MAX_POST_PHOTOS_STORAGE_BYTES: usize = 15 * 1024 * 1024;
+const DEVELOPER_EMAIL: &str = "developer@kolo.demo";
+
 fn err<E: std::fmt::Display>(e: E) -> (StatusCode, String) {
     (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+}
+
+fn validate_post_photos(photos: &[String]) -> Result<(), &'static str> {
+    if photos.len() > MAX_POST_PHOTOS {
+        return Err("не больше 10 фотографий");
+    }
+
+    let mut total_bytes = photos.len() * 2 + photos.len().saturating_sub(1);
+    for photo in photos {
+        let Some((header, encoded)) = photo
+            .strip_prefix("data:")
+            .and_then(|v| v.split_once(','))
+        else {
+            return Err("некорректное фото");
+        };
+        let Some((mime, encoding)) = header.split_once(";") else {
+            return Err("некорректное фото");
+        };
+        if encoding != "base64"
+            || !matches!(mime, "image/jpeg" | "image/png" | "image/gif" | "image/webp" | "image/avif")
+        {
+            return Err(
+                "поддерживаются только фотографии JPEG, PNG, GIF, WebP и AVIF",
+            );
+        }
+        if encoded.len() > MAX_POST_PHOTO_BYTES.div_ceil(3) * 4 {
+            return Err("размер фото не должен превышать 8 МБ");
+        }
+
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|_| "некорректное фото")?;
+        if bytes.is_empty() || bytes.len() > MAX_POST_PHOTO_BYTES {
+            return Err("размер фото не должен превышать 8 МБ");
+        }
+        total_bytes += photo.len();
+        if total_bytes > MAX_POST_PHOTOS_STORAGE_BYTES {
+            return Err("общий размер фотографий слишком большой");
+        }
+    }
+
+    Ok(())
+}
+
+fn post_media_value(media_type: &str, media_url: &str) -> Value {
+    if media_type == "gallery" {
+        if let Ok(urls) = serde_json::from_str::<Vec<String>>(media_url) {
+            return json!({ "type": "image", "urls": urls });
+        }
+    }
+    json!({ "type": media_type, "url": media_url })
 }
 
 /// Turns a free-form query into a BOOLEAN MODE full-text term. Words become
@@ -426,7 +483,7 @@ async fn enrich_posts(
             "media": if r.media_type.is_empty() {
                 Value::Null
             } else {
-                json!({ "type": r.media_type, "url": r.media_url })
+                post_media_value(&r.media_type, &r.media_url)
             },
             "score": r.score,
             "voted": votes.get(&r.id),
@@ -645,18 +702,26 @@ async fn build_notifications(pool: &MySqlPool, user_id: i64) -> Result<Vec<Value
 // ===== Handlers =====
 
 pub async fn bootstrap(State(pool): State<MySqlPool>, user: ApiUser) -> ApiResult {
-    let me: Option<(String, String, String, String, String)> =
-        sqlx::query_as::<_, (String, String, String, String, String)>(
-            "SELECT name, avatar_initials, handle, bio, interests FROM users WHERE id = ?",
+    let me: Option<(String, String, String, String, String, String)> =
+        sqlx::query_as::<_, (String, String, String, String, String, String)>(
+            "SELECT name, avatar_initials, handle, bio, interests, email FROM users WHERE id = ?",
         )
         .bind(user.user_id())
         .fetch_optional(&pool)
         .await
         .map_err(err)?;
 
-    let Some((name, initials, handle, bio, interests)) = me else {
+    let Some((name, initials, handle, bio, interests, email)) = me else {
         return Err((StatusCode::UNAUTHORIZED, "user not found".to_string()));
     };
+    let is_developer = email == DEVELOPER_EMAIL;
+    let support: Option<(i64, String, String)> = sqlx::query_as(
+        "SELECT id, name, avatar_initials FROM users WHERE email = ?",
+    )
+    .bind(DEVELOPER_EMAIL)
+    .fetch_optional(&pool)
+    .await
+    .map_err(err)?;
 
     let following: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM follows WHERE follower_user_id = ?",
@@ -694,7 +759,9 @@ pub async fn bootstrap(State(pool): State<MySqlPool>, user: ApiUser) -> ApiResul
             "interests": interests.split(',').filter(|s| !s.is_empty()).collect::<Vec<_>>(),
             "following": following,
             "observers": observers,
+            "isDeveloper": is_developer,
         },
+        "support": support.map(|(id, name, initials)| json!({ "id": id, "name": name, "avatarInitials": initials })),
         "blockedUsers": blocked_users,
         "posts": build_posts(&pool, user.user_id(), None, None).await?,
         "pages": build_pages(&pool, user.user_id()).await?,
@@ -714,6 +781,8 @@ pub struct CreatePostPayload {
     #[serde(default)]
     pub media_type: String,
     #[serde(default)]
+    pub media_urls: Vec<String>,
+    #[serde(default)]
     pub poll: Option<crate::polls::PollDraft>,
 }
 
@@ -725,9 +794,24 @@ pub async fn create_post(
     let title = payload.title.trim().to_string();
     let body = payload.body.trim().to_string();
 
+    validate_post_photos(&payload.media_urls)
+        .map_err(|message| (StatusCode::BAD_REQUEST, message.to_string()))?;
+    if !payload.media_urls.is_empty() && !payload.media_url.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "нельзя сочетать фотографии с другим вложением".to_string(),
+        ));
+    }
+
+    let (media_url, media_type) = if payload.media_urls.is_empty() {
+        (payload.media_url.clone(), payload.media_type.clone())
+    } else {
+        (serde_json::to_string(&payload.media_urls).map_err(err)?, "gallery".to_string())
+    };
+
     if title.is_empty()
         && body.is_empty()
-        && payload.media_url.is_empty()
+        && media_url.is_empty()
         && payload.poll.is_none()
     {
         return Err((StatusCode::BAD_REQUEST, "post body required".to_string()));
@@ -747,8 +831,8 @@ pub async fn create_post(
     .bind(user.user_id())
     .bind(&title)
     .bind(&body)
-    .bind(&payload.media_url)
-    .bind(&payload.media_type)
+    .bind(&media_url)
+    .bind(&media_type)
     .execute(&mut *tx)
     .await
     .map_err(err)?;
@@ -813,10 +897,10 @@ pub async fn create_post(
             "title": title,
             "body": body,
             "pollId": poll_id,
-            "media": if payload.media_type.is_empty() {
+            "media": if media_type.is_empty() {
                 Value::Null
             } else {
-                json!({ "type": payload.media_type, "url": payload.media_url })
+                post_media_value(&media_type, &media_url)
             },
             "score": 1,
             "voted": "up",
@@ -1337,7 +1421,7 @@ pub async fn repost(
             "media": if media_type.is_empty() {
                 Value::Null
             } else {
-                json!({ "type": media_type, "url": media_url })
+                post_media_value(&media_type, &media_url)
             },
             "score": 0,
             "voted": null,
@@ -2422,6 +2506,352 @@ pub async fn toggle_block(
     Ok(Json(json!({ "blocked": blocked == 0 })))
 }
 
+#[derive(Deserialize)]
+pub struct CreateReportPayload {
+    target_type: String,
+    target_id: i64,
+    reason: String,
+    #[serde(default)]
+    details: String,
+}
+
+fn valid_report_reason(reason: &str) -> bool {
+    matches!(
+        reason,
+        "spam"
+            | "harassment"
+            | "hate_speech"
+            | "violence"
+            | "sexual_content"
+            | "illegal"
+            | "impersonation"
+            | "other"
+    )
+}
+
+pub async fn create_report(
+    State(pool): State<MySqlPool>,
+    user: ApiUser,
+    Json(payload): Json<CreateReportPayload>,
+) -> ApiResult {
+    if payload.target_id <= 0
+        || !matches!(payload.target_type.as_str(), "user" | "post")
+        || !valid_report_reason(&payload.reason)
+        || payload.details.chars().count() > 1000
+    {
+        return Err((StatusCode::BAD_REQUEST, "некорректная жалоба".to_string()));
+    }
+
+    if payload.target_type == "user" && payload.target_id == user.user_id() {
+        return Err((StatusCode::BAD_REQUEST, "нельзя пожаловаться на себя".to_string()));
+    }
+
+    let target_exists: i64 = if payload.target_type == "user" {
+        sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = ?")
+            .bind(payload.target_id)
+            .fetch_one(&pool)
+            .await
+            .map_err(err)?
+    } else {
+        sqlx::query_scalar("SELECT COUNT(*) FROM posts WHERE id = ?")
+            .bind(payload.target_id)
+            .fetch_one(&pool)
+            .await
+            .map_err(err)?
+    };
+    if target_exists == 0 {
+        return Err((StatusCode::NOT_FOUND, "объект не найден".to_string()));
+    }
+
+    let result = sqlx::query(
+        "INSERT INTO content_reports (reporter_user_id, target_type, target_id, reason, details)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(user.user_id())
+    .bind(&payload.target_type)
+    .bind(payload.target_id)
+    .bind(&payload.reason)
+    .bind(payload.details.trim())
+    .execute(&pool)
+    .await;
+
+    if let Err(error) = result {
+        if matches!(&error, sqlx::Error::Database(database_error) if database_error.is_unique_violation())
+        {
+            return Err((
+                StatusCode::CONFLICT,
+                "вы уже отправляли жалобу на этот объект".to_string(),
+            ));
+        }
+        return Err(err(error));
+    }
+
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn require_developer(
+    pool: &MySqlPool,
+    user: &ApiUser,
+) -> Result<(), (StatusCode, String)> {
+    let is_developer: i64 =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = ? AND email = ?)")
+            .bind(user.user_id())
+            .bind(DEVELOPER_EMAIL)
+            .fetch_one(pool)
+            .await
+            .map_err(err)?;
+    if is_developer > 0 {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::FORBIDDEN,
+            "доступ только для разработчика".to_string(),
+        ))
+    }
+}
+
+pub async fn admin_reports(State(pool): State<MySqlPool>, user: ApiUser) -> ApiResult {
+    require_developer(&pool, &user).await?;
+
+    let reports = sqlx::query_as::<
+        _,
+        (
+            i64,
+            i64,
+            String,
+            String,
+            String,
+            String,
+            i64,
+            String,
+            String,
+            NaiveDateTime,
+            Option<i64>,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+        ),
+    >(
+        "SELECT r.id, r.reporter_user_id, reporter.name, reporter.handle,
+                reporter.avatar_initials, r.target_type, r.target_id, r.reason,
+                r.details, r.created_at, COALESCE(target_user.id, post_author.id),
+                COALESCE(target_user.name, post_author.name, ''),
+                COALESCE(target_user.handle, post_author.handle, ''),
+                p.title, p.body
+         FROM content_reports r
+         JOIN users reporter ON reporter.id = r.reporter_user_id
+         LEFT JOIN users target_user
+                ON r.target_type = 'user' AND target_user.id = r.target_id
+         LEFT JOIN posts p
+                ON r.target_type = 'post' AND p.id = r.target_id
+         LEFT JOIN users post_author ON post_author.id = p.user_id
+         WHERE r.status = 'pending'
+         ORDER BY r.created_at DESC, r.id DESC",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(err)?;
+
+    Ok(Json(json!({
+        "reports": reports.into_iter().map(
+            |(id, reporter_id, reporter_name, reporter_handle, reporter_initials,
+              target_type, target_id, reason, details, created_at, subject_user_id,
+              subject_name, subject_handle, post_title, post_body)| {
+                json!({
+                    "id": id,
+                    "reporterId": reporter_id,
+                    "reporterName": reporter_name,
+                    "reporterHandle": reporter_handle,
+                    "reporterInitials": reporter_initials,
+                    "targetType": target_type,
+                    "targetId": target_id,
+                    "reason": reason,
+                    "details": details,
+                    "createdAt": created_at.and_utc().timestamp(),
+                    "subjectUserId": subject_user_id,
+                    "subjectName": subject_name,
+                    "subjectHandle": subject_handle,
+                    "postTitle": post_title.unwrap_or_default(),
+                    "postBody": post_body.unwrap_or_default(),
+                })
+            }
+        ).collect::<Vec<_>>()
+    })))
+}
+
+pub async fn admin_delete_user(
+    State(pool): State<MySqlPool>,
+    user: ApiUser,
+    Path(target_id): Path<i64>,
+) -> ApiResult {
+    require_developer(&pool, &user).await?;
+    if target_id == user.user_id() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "нельзя удалить аккаунт разработчика".to_string(),
+        ));
+    }
+
+    let target_email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = ?")
+        .bind(target_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(err)?;
+    let Some(target_email) = target_email else {
+        return Err((StatusCode::NOT_FOUND, "пользователь не найден".to_string()));
+    };
+    if target_email == DEVELOPER_EMAIL {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "аккаунт разработчика защищён".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await.map_err(err)?;
+    let owned_post_ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM posts
+         WHERE user_id = ? OR page_id IN
+               (SELECT id FROM communities WHERE owner_user_id = ?)",
+    )
+    .bind(target_id)
+    .bind(target_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(err)?;
+
+    for post_id in &owned_post_ids {
+        sqlx::query("DELETE FROM content_reports WHERE target_type = 'post' AND target_id = ?")
+            .bind(post_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(err)?;
+        sqlx::query(
+            "DELETE FROM content_reports
+             WHERE target_type = 'post' AND target_id IN
+                   (SELECT id FROM posts WHERE repost_of_id = ?)",
+        )
+        .bind(post_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+        sqlx::query("DELETE FROM posts WHERE repost_of_id = ?")
+            .bind(post_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(err)?;
+    }
+
+    sqlx::query("DELETE FROM content_reports WHERE target_type = 'user' AND target_id = ?")
+        .bind(target_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+    sqlx::query("DELETE FROM comments WHERE user_id = ?")
+        .bind(target_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+    sqlx::query("DELETE FROM conversations WHERE owner_user_id = ? OR peer_user_id = ?")
+        .bind(target_id)
+        .bind(target_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+    sqlx::query(
+        "DELETE FROM conversations
+         WHERE id IN (SELECT conversation_id FROM messages WHERE sender_user_id = ?)",
+    )
+    .bind(target_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(err)?;
+    sqlx::query("DELETE FROM messages WHERE sender_user_id = ?")
+        .bind(target_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+    sqlx::query(
+        "DELETE FROM posts
+         WHERE user_id = ? OR page_id IN
+               (SELECT id FROM communities WHERE owner_user_id = ?)",
+    )
+    .bind(target_id)
+    .bind(target_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(err)?;
+    sqlx::query("DELETE FROM communities WHERE owner_user_id = ?")
+        .bind(target_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+
+    let deleted = sqlx::query("DELETE FROM users WHERE id = ?")
+        .bind(target_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+    if deleted.rows_affected() != 1 {
+        return Err((StatusCode::NOT_FOUND, "пользователь не найден".to_string()));
+    }
+    tx.commit().await.map_err(err)?;
+
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::valid_report_reason;
+
+    #[test]
+    fn report_reason_must_be_one_of_the_supported_categories() {
+        assert!(valid_report_reason("spam"));
+        assert!(valid_report_reason("other"));
+        assert!(!valid_report_reason(""));
+        assert!(!valid_report_reason("anything"));
+    }
+}
+
+#[cfg(test)]
+mod post_photo_tests {
+    use super::{post_media_value, validate_post_photos, MAX_POST_PHOTOS};
+    use base64::Engine as _;
+
+    fn photo() -> String {
+        format!(
+            "data:image/jpeg;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode([1, 2, 3])
+        )
+    }
+
+    #[test]
+    fn accepts_up_to_ten_supported_photos_and_rejects_more() {
+        let photos = vec![photo(); MAX_POST_PHOTOS];
+        assert!(validate_post_photos(&photos).is_ok());
+
+        let too_many = vec![photo(); MAX_POST_PHOTOS + 1];
+        assert!(validate_post_photos(&too_many).is_err());
+    }
+
+    #[test]
+    fn rejects_non_image_and_malformed_photo_data() {
+        assert!(
+            validate_post_photos(&["data:application/pdf;base64,AQID".to_string()]).is_err()
+        );
+        assert!(validate_post_photos(&["not-a-data-url".to_string()]).is_err());
+        assert!(validate_post_photos(&["data:image/jpeg;base64,%%%".to_string()]).is_err());
+    }
+
+    #[test]
+    fn gallery_media_is_returned_as_an_image_list() {
+        let urls = vec![photo(), photo()];
+        let media = post_media_value("gallery", &serde_json::to_string(&urls).unwrap());
+        assert_eq!(media["type"], "image");
+        assert_eq!(media["urls"].as_array().unwrap().len(), 2);
+    }
+}
+
 /// The current user's blacklist: [{ id, name, handle, avatarInitials }].
 pub async fn list_blocks(State(pool): State<MySqlPool>, user: ApiUser) -> ApiResult {
     let rows: Vec<(i64, String, String, String)> = sqlx::query_as(
@@ -2527,6 +2957,68 @@ async fn is_conversation_participant(
         Some((owner_id, peer_id)) => owner_id == user_id || peer_id == user_id,
         None => false,
     })
+}
+
+async fn conversation_peer_user_id(
+    pool: &MySqlPool,
+    conversation_id: i64,
+    user_id: i64,
+) -> Result<i64, (StatusCode, String)> {
+    let peer_id: Option<i64> = sqlx::query_scalar(
+        "SELECT IF(owner_user_id = ?, peer_user_id, owner_user_id)
+         FROM conversations
+         WHERE id = ? AND (owner_user_id = ? OR peer_user_id = ?)",
+    )
+    .bind(user_id)
+    .bind(conversation_id)
+    .bind(user_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(err)?;
+
+    peer_id.ok_or((StatusCode::NOT_FOUND, "conversation not found".to_string()))
+}
+
+pub async fn signal_conversation_typing(
+    State(pool): State<MySqlPool>,
+    user: ApiUser,
+    Path(conversation_id): Path<i64>,
+) -> ApiResult {
+    conversation_peer_user_id(&pool, conversation_id, user.user_id()).await?;
+
+    sqlx::query(
+        "INSERT INTO conversation_typing (conversation_id, user_id, typing_at)
+         VALUES (?, ?, NOW())
+         ON DUPLICATE KEY UPDATE typing_at = NOW()",
+    )
+    .bind(conversation_id)
+    .bind(user.user_id())
+    .execute(&pool)
+    .await
+    .map_err(err)?;
+
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn get_conversation_typing(
+    State(pool): State<MySqlPool>,
+    user: ApiUser,
+    Path(conversation_id): Path<i64>,
+) -> ApiResult {
+    let peer_id = conversation_peer_user_id(&pool, conversation_id, user.user_id()).await?;
+    let typing: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM conversation_typing
+         WHERE conversation_id = ? AND user_id = ?
+           AND typing_at >= NOW() - INTERVAL 6 SECOND",
+    )
+    .bind(conversation_id)
+    .bind(peer_id)
+    .fetch_one(&pool)
+    .await
+    .map_err(err)?;
+
+    Ok(Json(json!({ "peerTyping": typing > 0 })))
 }
 
 pub async fn get_conversation_keys(

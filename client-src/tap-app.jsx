@@ -44,6 +44,22 @@ const Film = makeIcon(
     <path d="M17 8h4M17 13h4M17 18h4" />
   </React.Fragment>
 );
+const MusicNote = makeIcon(
+  <React.Fragment>
+    <path d="M9 18V5l12-2v13" />
+    <circle cx="6" cy="18" r="3" />
+    <circle cx="18" cy="16" r="3" />
+  </React.Fragment>
+);
+const FileAttachmentIcon = makeIcon(
+  <React.Fragment>
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+    <path d="M14 2v6h6M8 13h8M8 17h8" />
+  </React.Fragment>
+);
+const Paperclip = makeIcon(
+  <path d="m21.4 11.6-8.5 8.5a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" />
+);
 const Settings = makeIcon(
   <React.Fragment>
     <circle cx="12" cy="12" r="3" />
@@ -196,6 +212,12 @@ const Ban = makeIcon(
     <path d="m4.9 4.9 14.2 14.2" />
   </React.Fragment>
 );
+const Flag = makeIcon(
+  <React.Fragment>
+    <path d="M5 22V4" />
+    <path d="M5 4c5-4 9 4 14 0v11c-5 4-9-4-14 0" />
+  </React.Fragment>
+);
 const PenLine = makeIcon(
   <React.Fragment>
     <path d="M12 20h9" />
@@ -340,6 +362,50 @@ function stripHtml(v) {
 function truncText(v, max) {
   const s = String(v || "");
   return s.length > max ? s.slice(0, max - 1) + "…" : s;
+}
+function mediaKind(value) {
+  const type = safeStr(value && typeof value === "object" ? value.type : value).toLowerCase();
+  if (type === "voice") return "voice";
+  if (type === "image" || type.startsWith("image/")) return "image";
+  if (type === "video" || type.startsWith("video/")) return "video";
+  if (type === "audio" || type.startsWith("audio/")) return "audio";
+  return type ? "file" : "";
+}
+function postPhotoUrls(media) {
+  if (!media) return [];
+  if (Array.isArray(media.urls)) return media.urls.filter((url) => typeof url === "string" && url);
+  return media.type === "image" && media.url ? [media.url] : [];
+}
+function mediaFileMime(file) {
+  if (file.type) return file.type;
+  const extension = safeStr(file.name).split(".").pop().toLowerCase();
+  const knownTypes = {
+    aac: "audio/aac", flac: "audio/flac", m4a: "audio/mp4", mp3: "audio/mpeg", oga: "audio/ogg",
+    ogg: "audio/ogg", wav: "audio/wav", weba: "audio/webm", webm: "audio/webm",
+    mp4: "video/mp4", mov: "video/quicktime", png: "image/png", jpg: "image/jpeg",
+    jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", pdf: "application/pdf",
+  };
+  return knownTypes[extension] || "application/octet-stream";
+}
+function mediaFileDataUrl(dataUrl, mime) {
+  const value = safeStr(dataUrl);
+  return value.startsWith("data:") ? value.replace(/^data:[^;,]*/, "data:" + mime) : value;
+}
+function safeAttachmentHref(url) {
+  const value = safeStr(url);
+  return /^(?:https?:\/\/|\/(?!\/)|data:[a-z0-9.+-]+\/[a-z0-9.+-]+;base64,)/i.test(value) ? value : "";
+}
+function mediaSizeBytes(url) {
+  const value = safeStr(url);
+  if (!value.startsWith("data:") || !value.includes(";base64,")) return 0;
+  const encoded = value.slice(value.indexOf(",") + 1);
+  const padding = encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor(encoded.length * 3 / 4) - padding);
+}
+function formatMediaSize(bytes) {
+  if (bytes < 1024) return bytes + " Б";
+  if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + " КБ";
+  return (bytes / (1024 * 1024)).toFixed(1) + " МБ";
 }
 // Extend Quill's built-in font dropdown with the app's font stack. Runs once —
 // `Font.whitelist` controls which entries appear in the `font` picker.
@@ -514,7 +580,7 @@ const UI_TRANSLATIONS = {
     "Заголовок (необязательно)": "Title (optional)",
     "Спорт": "Sports", "Технологии": "Technology", "Искусство": "Art", "Путешествия": "Travel", "Музыка": "Music", "Еда": "Food", "Игры": "Games", "Кино": "Movies", "Наука": "Science", "Мода": "Fashion",
     "Привет!": "Hi!", "Как дела?": "How are you?", "Давай знакомиться 😊": "Let's get acquainted 😊", "👍 Звучит хорошо": "👍 Sounds good", "Спасибо!": "Thanks!", "Понял(а), договорились": "Got it, agreed", "Дай посмотрю и отпишусь": "Let me check and get back to you", "Перепишусь чуть позже": "I'll message a bit later", "Привет! Как дела?": "Hi! How are you?", "👋 Рад(а) тебя видеть!": "👋 Good to see you!", "Спасибо, отлично! А у тебя?": "Thanks, great! And you?", "Пожалуйста!": "You're welcome!", "Всегда пожалуйста 😊": "Anytime 😊", "Не за что!": "No problem!", "Отлично, спасибо!": "Great, thanks!", "Нормально, а у тебя?": "Fine, and you?", "Всё по плану 🙂": "All according to plan 🙂", "Встретимся в центре?": "Meet downtown?", "Скину точку на карте": "I'll send a map pin", "У меня на работе": "At my work", "Давай у метро": "Let's meet by the metro", "Давай в 18:00!": "Let's do 18:00!", "Давай сегодня вечером": "Let's do tonight", "Завтра удобнее?": "Is tomorrow better?", "Где встретимся?": "Where should we meet?", "В 19:00 подойдёт?": "Does 19:00 work?", "Могу в 12:00": "I can do 12:00", "Сейчас удобно?": "Is now convenient?", "Давай ближе к вечеру": "Let's do later in the evening", "Сколько стоит?": "How much is it?", "Есть в наличии?": "Is it available?", "Оформи заказ": "Place the order", "Скинь ссылку": "Send the link", "Да, конечно!": "Yes, of course!", "Нет, пока 🙈": "No, not yet 🙈", "Сейчас уточню и напишу": "I'll check and write back", "Хороший вопрос 🙂": "Good question 🙂", "Договорились! 👍": "Agreed! 👍", "Отлично!": "Great!", "Начинаем 🚀": "Let's start 🚀",
-    "Горячее": "Hot", "Новые": "New", "Топ": "Top", "Растущие": "Rising", "Главная": "Home", "Страницы": "Pages", "Сообщения": "Messages", "Уведомления": "Notifications", "Профиль": "Profile",
+    "Горячее": "Hot", "Новые": "New", "Топ": "Top", "Растущие": "Rising", "Главная": "Home", "Страницы": "Pages", "Сообщения": "Messages", "Уведомления": "Notifications", "Профиль": "Profile", "Написать сообщение": "Message",
     "Что-то пошло не так": "Something went wrong", "Остальная часть приложения продолжает работать. Нажмите кнопку, чтобы продолжить.": "The rest of the app is still running. Press the button to continue.", "Перезагрузить": "Reload", "Повторить": "Retry",
     "в сети": "online", "был недавно": "seen recently", "не в сети": "offline", "только что": "just now", "Пост": "Post", "Репост": "Repost", "от": "from",
     "Не удалось расшифровать аудио": "Could not decrypt audio", "Запись голосовых недоступна в этом браузере": "Voice recording is unavailable in this browser", "Не удалось получить доступ к микрофону": "Could not access the microphone", "Нельзя отправить: пользователь заблокирован": "Cannot send: user is blocked", "Не удалось отправить голосовое сообщение": "Could not send voice message", "Не удалось зашифровать голосовое сообщение": "Could not encrypt voice message", "Новый пост в ленте": "New post in the feed", "Новые посты в ленте": "New posts in the feed", "🔒 не удалось расшифровать": "🔒 could not decrypt",
@@ -532,7 +598,7 @@ const UI_TRANSLATIONS = {
     "Заголовок (необязательно)": "Titel (optional)",
     "Спорт": "Sport", "Технологии": "Technologie", "Искусство": "Kunst", "Путешествия": "Reisen", "Музыка": "Musik", "Еда": "Essen", "Игры": "Spiele", "Кино": "Filme", "Наука": "Wissenschaft", "Мода": "Mode",
     "Привет!": "Hallo!", "Как дела?": "Wie geht's?", "Давай знакомиться 😊": "Lass uns kennenlernen 😊", "👍 Звучит хорошо": "👍 Klingt gut", "Спасибо!": "Danke!", "Понял(а), договорились": "Verstanden, abgemacht", "Дай посмотрю и отпишусь": "Ich schaue nach und melde mich", "Перепишусь чуть позже": "Ich schreibe etwas später", "Привет! Как дела?": "Hallo! Wie geht's?", "👋 Рад(а) тебя видеть!": "👋 Schön, dich zu sehen!", "Спасибо, отлично! А у тебя?": "Danke, super! Und dir?", "Пожалуйста!": "Gern geschehen!", "Всегда пожалуйста 😊": "Immer gern 😊", "Не за что!": "Kein Problem!", "Отлично, спасибо!": "Super, danke!", "Нормально, а у тебя?": "Gut, und dir?", "Всё по плану 🙂": "Alles nach Plan 🙂", "Встретимся в центре?": "Treffen wir uns im Zentrum?", "Скину точку на карте": "Ich sende dir einen Standort", "У меня на работе": "Bei mir auf der Arbeit", "Давай у метро": "Treffen wir uns an der Metro", "Давай в 18:00!": "Machen wir 18:00!", "Давай сегодня вечером": "Machen wir heute Abend", "Завтра удобнее?": "Ist morgen besser?", "Где встретимся?": "Wo treffen wir uns?", "В 19:00 подойдёт?": "Passt 19:00?", "Могу в 12:00": "Ich kann um 12:00", "Сейчас удобно?": "Passt es jetzt?", "Давай ближе к вечеру": "Lieber später am Abend", "Сколько стоит?": "Wie viel kostet es?", "Есть в наличии?": "Ist es verfügbar?", "Оформи заказ": "Bestellung aufgeben", "Скинь ссылку": "Schick den Link", "Да, конечно!": "Ja, natürlich!", "Нет, пока 🙈": "Nein, noch nicht 🙈", "Сейчас уточню и напишу": "Ich prüfe es und schreibe dir", "Хороший вопрос 🙂": "Gute Frage 🙂", "Договорились! 👍": "Abgemacht! 👍", "Отлично!": "Super!", "Начинаем 🚀": "Los geht's 🚀",
-    "Горячее": "Heiß", "Новые": "Neu", "Топ": "Top", "Растущие": "Aufsteigend", "Главная": "Start", "Страницы": "Seiten", "Сообщения": "Nachrichten", "Уведомления": "Benachrichtigungen", "Профиль": "Profil",
+    "Горячее": "Heiß", "Новые": "Neu", "Топ": "Top", "Растущие": "Aufsteigend", "Главная": "Start", "Страницы": "Seiten", "Сообщения": "Nachrichten", "Уведомления": "Benachrichtigungen", "Профиль": "Profil", "Написать сообщение": "Nachricht schreiben",
     "Что-то пошло не так": "Etwas ist schiefgelaufen", "Остальная часть приложения продолжает работать. Нажмите кнопку, чтобы продолжить.": "Der Rest der App läuft weiter. Drücke die Taste, um fortzufahren.", "Перезагрузить": "Neu laden", "Повторить": "Wiederholen",
     "в сети": "online", "был недавно": "kürzlich gesehen", "не в сети": "offline", "только что": "gerade eben", "Пост": "Beitrag", "Репост": "Repost", "от": "von",
     "Не удалось расшифровать аудио": "Audio konnte nicht entschlüsselt werden", "Запись голосовых недоступна в этом браузере": "Sprachaufnahme ist in diesem Browser nicht verfügbar", "Не удалось получить доступ к микрофону": "Kein Zugriff auf das Mikrofon", "Нельзя отправить: пользователь заблокирован": "Senden nicht möglich: Nutzer ist blockiert", "Не удалось отправить голосовое сообщение": "Sprachnachricht konnte nicht gesendet werden", "Не удалось зашифровать голосовое сообщение": "Sprachnachricht konnte nicht verschlüsselt werden", "Новый пост в ленте": "Neuer Beitrag im Feed", "Новые посты в ленте": "Neue Beiträge im Feed", "🔒 не удалось расшифровать": "🔒 konnte nicht entschlüsselt werden",
@@ -548,7 +614,60 @@ const UI_TRANSLATIONS = {
   },
 };
 
+const REPORT_TRANSLATIONS = {
+  en: {
+    "Пожаловаться": "Report", "Пожаловаться на пост": "Report post",
+    "Жалоба на аккаунт": "Report account", "Жалоба на пост": "Report post",
+    "Жалоба будет рассмотрена конфиденциально.": "Your report will be reviewed confidentially.",
+    "Выберите причину": "Choose a reason", "Спам или мошенничество": "Spam or fraud",
+    "Оскорбления или травля": "Abuse or bullying", "Язык ненависти": "Hate speech",
+    "Угрозы или призывы к насилию": "Threats or calls for violence",
+    "Недопустимый сексуальный контент": "Prohibited sexual content",
+    "Незаконный контент": "Illegal content", "Выдаёт себя за другого": "Impersonation",
+    "Другое": "Other", "Комментарий (необязательно)": "Comment (optional)",
+    "Отправить жалобу": "Submit report",
+    "Жалоба отправлена. Спасибо, мы проверим её.": "Report submitted. Thank you; we'll review it.",
+    "Вы уже отправляли жалобу на этот объект": "You've already reported this item",
+    "Не удалось отправить жалобу": "Could not submit report",
+  },
+  de: {
+    "Пожаловаться": "Melden", "Пожаловаться на пост": "Beitrag melden",
+    "Жалоба на аккаунт": "Konto melden", "Жалоба на пост": "Beitrag melden",
+    "Жалоба будет рассмотрена конфиденциально.": "Deine Meldung wird vertraulich geprüft.",
+    "Выберите причину": "Grund auswählen", "Спам или мошенничество": "Spam oder Betrug",
+    "Оскорбления или травля": "Beleidigung oder Mobbing", "Язык ненависти": "Hassrede",
+    "Угрозы или призывы к насилию": "Drohungen oder Gewaltaufrufe",
+    "Недопустимый сексуальный контент": "Unzulässige sexuelle Inhalte",
+    "Незаконный контент": "Illegale Inhalte", "Выдаёт себя за другого": "Identitätsbetrug",
+    "Другое": "Sonstiges", "Комментарий (необязательно)": "Kommentar (optional)",
+    "Отправить жалобу": "Meldung senden",
+    "Жалоба отправлена. Спасибо, мы проверим её.": "Meldung gesendet. Danke, wir prüfen sie.",
+    "Вы уже отправляли жалобу на этот объект": "Du hast diesen Inhalt bereits gemeldet",
+    "Не удалось отправить жалобу": "Meldung konnte nicht gesendet werden",
+  },
+};
+
 const I18N_ATTRS = ["placeholder", "title", "aria-label"];
+const MEDIA_TRANSLATIONS = {
+  en: {
+    "Фото, аудио или файл": "Photo, audio or file",
+    "Прикрепить фото, аудио или файл": "Attach photo, audio or file",
+    "Размер вложения не должен превышать 8 МБ": "Attachment size must not exceed 8 MB",
+    "Голосовое сообщение": "Voice message",
+    "Аудиозапись": "Audio track",
+    "Прикреплённый файл": "Attached file",
+    "Файл": "File",
+  },
+  de: {
+    "Фото, аудио или файл": "Foto, Audio oder Datei",
+    "Прикрепить фото, аудио или файл": "Foto, Audio oder Datei anhängen",
+    "Размер вложения не должен превышать 8 МБ": "Anhänge dürfen höchstens 8 MB groß sein",
+    "Голосовое сообщение": "Sprachnachricht",
+    "Аудиозапись": "Audiotitel",
+    "Прикреплённый файл": "Angehängte Datei",
+    "Файл": "Datei",
+  },
+};
 
 function translateUiText(value, lang) {
   if (value == null) return value;
@@ -557,7 +676,7 @@ function translateUiText(value, lang) {
   if (!trimmed) return text;
   const leading = text.match(/^\s*/)[0];
   const trailing = text.match(/\s*$/)[0];
-  const dict = UI_TRANSLATIONS[lang] || {};
+  const dict = { ...(UI_TRANSLATIONS[lang] || {}), ...(REPORT_TRANSLATIONS[lang] || {}), ...(MEDIA_TRANSLATIONS[lang] || {}) };
   let translated = dict[trimmed];
   if (!translated && lang !== "ru") {
     const copied = trimmed.match(/^Ссылка скопирована: (.+)$/);
@@ -794,7 +913,8 @@ function TapApp() {
   const orbSearchInputRef = useRef(null);
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
   const [composerOpen, setComposerOpen] = useState(false);
-  const [composer, setComposer] = useState({ title: "", body: "", mediaUrl: "", mediaType: null, mediaName: "" });
+  const [composer, setComposer] = useState({ title: "", body: "", mediaUrl: "", mediaType: null, mediaName: "", photos: [] });
+  const [composerPhotoLoading, setComposerPhotoLoading] = useState(false);
   const [composerPollOpen, setComposerPollOpen] = useState(false);
   const postPollRef = useRef(null);
   const composerEditorRef = useRef(null);
@@ -892,6 +1012,9 @@ function TapApp() {
   const [shareBusy, setShareBusy] = useState(false);
   // The support account (superuser): pinned "Поддержка" entry in messages.
   const [support, setSupport] = useState(null);
+  const [moderationReports, setModerationReports] = useState([]);
+  const [moderationLoading, setModerationLoading] = useState(false);
+  const [deletingUserId, setDeletingUserId] = useState(null);
   // Superuser panel: system notification broadcast + post warnings.
   const [adminNotifyOpen, setAdminNotifyOpen] = useState(false);
   const [adminNotifyText, setAdminNotifyText] = useState("");
@@ -899,6 +1022,10 @@ function TapApp() {
   const [warnPost, setWarnPost] = useState(null);
   const [warnReason, setWarnReason] = useState("");
   const [warnBusy, setWarnBusy] = useState(false);
+  const [reportTarget, setReportTarget] = useState(null);
+  const [reportReason, setReportReason] = useState("");
+  const [reportDetails, setReportDetails] = useState("");
+  const [reportBusy, setReportBusy] = useState(false);
   // Presence: bump this every 30s so "в сети / был недавно / был в …" recompute.
   const [, setPresenceTick] = useState(0);
 
@@ -1269,6 +1396,31 @@ function TapApp() {
     const t = setInterval(refreshFeed, REFRESH_MS);
     return () => clearInterval(t);
   }, []);
+
+  useEffect(() => {
+    if (openConvoId == null) return undefined;
+    let active = true;
+    const refreshPeerTyping = () => {
+      fetch(`/api/conversations/${openConvoId}/typing`, { credentials: "same-origin" })
+        .then((response) => {
+          if (!response.ok) throw new Error("typing status " + response.status);
+          return response.json();
+        })
+        .then((data) => {
+          if (!active) return;
+          setConversations((prev) => prev.map((convo) => (
+            convo.id === openConvoId ? { ...convo, peerTyping: !!data.peerTyping } : convo
+          )));
+        })
+        .catch(() => {});
+    };
+    refreshPeerTyping();
+    const timer = setInterval(refreshPeerTyping, 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [openConvoId]);
 
   // Recompute online/offline labels every 30s without a network call.
   useEffect(() => {
@@ -2074,17 +2226,22 @@ function TapApp() {
   const pagePosts = filtered.slice(0, visibleCount);
   const hasMore = visibleCount < filtered.length;
   const homeVideos = filtered.filter((p) => p.media && p.media.type === "video");
-  const feedMedia = filtered.filter((p) => p.media && p.media.url).map((p) => ({
-    postId: p.id,
-    url: p.media.url,
-    type: p.media.type === "video" ? "video" : "image",
-    title: p.title,
-    text: p.body,
-    author: p.author,
-    authorHandle: p.authorHandle,
-    authorId: p.authorId,
-    avatarInitials: p.avatarInitials,
-  }));
+  const feedMedia = filtered.flatMap((p) => {
+    const urls = postPhotoUrls(p.media);
+    const mediaUrls = urls.length ? urls : (p.media && p.media.url ? [p.media.url] : []);
+    return mediaUrls.map((url, photoIndex) => ({
+      postId: p.id,
+      photoIndex,
+      url,
+      type: p.media.type === "video" ? "video" : "image",
+      title: p.title,
+      text: p.body,
+      author: p.author,
+      authorHandle: p.authorHandle,
+      authorId: p.authorId,
+      avatarInitials: p.avatarInitials,
+    }));
+  });
   const openPost = findPost(openPostId);
   const savedPosts = posts.filter((p) => p.saved);
   const repostPosts = posts.filter((p) => p.isMine && p.repostOf);
@@ -2268,14 +2425,70 @@ function TapApp() {
   function handleMediaFile(e) {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
-    const type = file.type.startsWith("video") ? "video" : file.type.startsWith("image") ? "image" : null;
-    if (!type) { setToast("Выберите файл с фото или видео"); return; }
+    if (composer.photos.length) { setToast("Сначала удалите фотографии из поста"); e.target.value = ""; return; }
+    if (file.size > 8 * 1024 * 1024) { setToast("Размер вложения не должен превышать 8 МБ"); e.target.value = ""; return; }
+    const mime = mediaFileMime(file);
+    const type = mediaKind(mime);
     const reader = new FileReader();
     reader.onload = () => {
-      setComposer((c) => ({ ...c, mediaUrl: reader.result, mediaType: type, mediaName: file.name }));
+      setComposer((c) => ({ ...c, mediaUrl: mediaFileDataUrl(reader.result, mime), mediaType: type, mediaName: file.name }));
     };
     reader.readAsDataURL(file);
     e.target.value = "";
+  }
+  function handleComposerFiles(e) {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    const photoMime = /^image\/(jpeg|png|gif|webp|avif)$/i;
+    if (files.every((file) => photoMime.test(mediaFileMime(file)))) {
+      handlePhotoFiles(e);
+      return;
+    }
+    if (files.length > 1) {
+      e.target.value = "";
+      setToast("Выберите либо до 10 фотографий, либо один другой файл");
+      return;
+    }
+    handleMediaFile(e);
+  }
+  async function handlePhotoFiles(e) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (!files.length) return;
+    if (composer.mediaUrl) { setToast("Сначала удалите другое вложение"); return; }
+    if (composer.photos.length + files.length > 10) { setToast("В пост можно добавить не больше 10 фотографий"); return; }
+    if (files.some((file) => !/^image\/(jpeg|png|gif|webp|avif)$/i.test(mediaFileMime(file)))) {
+      setToast("Поддерживаются только фотографии JPEG, PNG, GIF, WebP и AVIF");
+      return;
+    }
+    if (files.some((file) => file.size === 0 || file.size > 8 * 1024 * 1024)) {
+      setToast("Фотография не должна быть пустой или превышать 8 МБ");
+      return;
+    }
+
+    setComposerPhotoLoading(true);
+    try {
+      const selectedPhotos = await Promise.all(files.map((file) => new Promise((resolve, reject) => {
+        const mime = mediaFileMime(file);
+        const reader = new FileReader();
+        reader.onload = () => resolve({ url: mediaFileDataUrl(reader.result, mime), name: file.name });
+        reader.onerror = () => reject(new Error("Не удалось прочитать фотографию"));
+        reader.readAsDataURL(file);
+      })));
+      const allPhotos = [...composer.photos, ...selectedPhotos];
+      if (allPhotos.reduce((size, photo) => size + photo.url.length, 0) > 15 * 1024 * 1024) {
+        setToast("Общий размер фотографий слишком большой");
+        return;
+      }
+      setComposer((current) => ({ ...current, photos: [...current.photos, ...selectedPhotos] }));
+    } catch (error) {
+      setToast(error.message || "Не удалось прочитать фотографии");
+    } finally {
+      setComposerPhotoLoading(false);
+    }
+  }
+  function removeComposerPhoto(index) {
+    setComposer((current) => ({ ...current, photos: current.photos.filter((_, i) => i !== index) }));
   }
   function handleCommentMediaFile(e) {
     const file = e.target.files && e.target.files[0];
@@ -2290,10 +2503,10 @@ function TapApp() {
   function handleMsgMediaFile(e) {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
-    const type = file.type.startsWith("video") ? "video" : file.type.startsWith("image") ? "image" : null;
-    if (!type) { setToast("Выберите файл с фото или видео"); return; }
+    if (file.size > 8 * 1024 * 1024) { setToast("Размер вложения не должен превышать 8 МБ"); e.target.value = ""; return; }
+    const type = mediaFileMime(file);
     const reader = new FileReader();
-    reader.onload = () => { setMsgMedia({ url: reader.result, type }); };
+    reader.onload = () => { setMsgMedia({ url: mediaFileDataUrl(reader.result, type), type, name: file.name, size: file.size }); };
     reader.readAsDataURL(file);
     e.target.value = "";
   }
@@ -2307,20 +2520,22 @@ function TapApp() {
   function submitPost(e) {
     e.preventDefault();
     const bodyText = stripHtml(composer.body).replace(/\s+/g, " ").trim();
-    const title = composer.title.trim();
+    const title = composer.title.trim() || (composer.mediaType === "audio" || composer.mediaType === "file" ? composer.mediaName : "");
     const poll = composerPollOpen && postPollRef.current ? postPollRef.current.value : null;
     if (composerPollOpen && !poll) { setToast("Добавьте вопрос и минимум два варианта"); return; }
-    if (!title && !bodyText && !composer.mediaUrl && !poll) return;
+    if (!title && !bodyText && !composer.mediaUrl && !composer.photos.length && !poll) return;
     const payload = { title, body: composer.body.trim() };
     if (poll) payload.poll = poll;
-    if (composer.mediaUrl) {
+    if (composer.photos.length) {
+      payload.media_urls = composer.photos.map((photo) => photo.url);
+    } else if (composer.mediaUrl) {
       payload.media_url = composer.mediaUrl;
       payload.media_type = composer.mediaType;
     }
     api("/api/posts", payload)
       .then((r) => {
         setPosts((prev) => [{ ...r.post, commentDraft: "" }, ...prev]);
-        setComposer({ title: "", body: "", mediaUrl: "", mediaType: null, mediaName: "" });
+        setComposer({ title: "", body: "", mediaUrl: "", mediaType: null, mediaName: "", photos: [] });
         setComposerPollOpen(false);
         setComposerOpen(false);
         setSort("new");
@@ -2772,6 +2987,13 @@ function TapApp() {
       })
       .catch(() => setToast("Не удалось начать диалог"));
   }
+  function messageProfileUser(userId) {
+    const convo = conversations.find((c) => c.peerUserId === userId);
+    closeProfile();
+    openTab("messages");
+    if (convo) openConvo(convo.id);
+    else startChat(userId);
+  }
   // The existing conversation with the support account, if any.
   function supportConvo() {
     if (!support) return null;
@@ -2814,6 +3036,29 @@ function TapApp() {
       })
       .catch((e) => setToast("Не удалось отправить предупреждение: " + (e.message || "")))
       .finally(() => setWarnBusy(false));
+  }
+  function openReport(type, id) {
+    setReportTarget({ type, id });
+    setReportReason("");
+    setReportDetails("");
+  }
+  function submitReport() {
+    if (!reportTarget || !reportReason || reportBusy) return;
+    setReportBusy(true);
+    api("/api/reports", {
+      target_type: reportTarget.type,
+      target_id: reportTarget.id,
+      reason: reportReason,
+      details: reportDetails.trim(),
+    })
+      .then(() => {
+        setReportTarget(null);
+        setToast("Жалоба отправлена. Спасибо, мы проверим её.");
+      })
+      .catch((e) => setToast(e.status === 409
+        ? "Вы уже отправляли жалобу на этот объект"
+        : "Не удалось отправить жалобу"))
+      .finally(() => setReportBusy(false));
   }
   // Sends the post currently set in sharePostId as a chat message to the given
   // user, creating a new conversation on the fly when there is none yet.
@@ -2870,8 +3115,7 @@ function TapApp() {
       return next;
     });
     // Tell the peer we're typing, throttled so every keystroke doesn't hit the
-    // server. Stopping (empty value) immediately clears the local heartbeat so
-    // the peer's "печатает…" fades out.
+    // server. The server expires the heartbeat shortly after typing stops.
     if (val) signalTyping(id);
   }
 
@@ -2917,13 +3161,14 @@ function TapApp() {
     if (msgMedia.url) {
       const convoM = conversations.find((c) => c.id === openConvoId);
       if (convoM && (convoM.blockedByMe || convoM.blockedMe)) { setToast("Нельзя отправить: пользователь заблокирован"); return; }
+      const attachmentText = msgMedia.name || draftMsg.trim() || "📎 Вложение";
       api(`/api/conversations/${openConvoId}/messages`, {
-        text: draftMsg.trim(),
+        text: attachmentText,
         media_url: msgMedia.url,
         media_type: msgMedia.type,
       })
         .then((r) => {
-          const msg = { ...r.message, text: draftMsg.trim(), media: { type: msgMedia.type, url: msgMedia.url }, encrypted: false };
+          const msg = { ...r.message, text: attachmentText, media: { type: msgMedia.type, url: msgMedia.url, name: msgMedia.name }, encrypted: false };
           setConversations((prev) => prev.map((c) => (c.id === openConvoId ? { ...c, messages: [...c.messages, msg], time: "только что" } : c)));
           setConvoDraft(openConvoId, "");
           setMsgMedia({ url: "", type: null });
@@ -3328,8 +3573,42 @@ function TapApp() {
     (tab === "profile" && storyComposerOpen);
 
   const openConvo_ = conversations.find((c) => c.id === openConvoId) || null;
+  const isDeveloper = !!(me && me.isDeveloper);
   // Superuser (role "admin") gets support/moderator tools in the UI.
   const isAdmin = !!(me && me.role === "admin");
+
+  function loadModerationReports() {
+    if (!isDeveloper) return;
+    setModerationLoading(true);
+    apiMethod("GET", "/api/admin/reports")
+      .then((result) => setModerationReports(result.reports || []))
+      .catch((e) => setToast("Не удалось загрузить жалобы: " + (e.message || "")))
+      .finally(() => setModerationLoading(false));
+  }
+  useEffect(() => {
+    if (isDeveloper && tab === "messages") loadModerationReports();
+  }, [isDeveloper, tab]);
+
+  function deleteReportedUser(report) {
+    const targetUserId = report.subjectUserId;
+    if (!targetUserId || targetUserId === me.id || deletingUserId != null) return;
+    const displayName = report.subjectName || report.subjectHandle || "пользователя";
+    if (!window.confirm(`Заблокировать и навсегда удалить аккаунт ${displayName}? Все его посты и переписки также будут удалены.`)) return;
+    setDeletingUserId(targetUserId);
+    apiMethod("DELETE", `/api/admin/users/${targetUserId}`)
+      .then(() => {
+        setModerationReports((prev) => prev.filter((item) => item.subjectUserId !== targetUserId));
+        setConversations((prev) => prev.filter((item) => item.peerUserId !== targetUserId));
+        setUserList((prev) => prev.filter((item) => item.id !== targetUserId));
+        setPosts((prev) => prev.filter((item) => item.authorId !== targetUserId));
+        setSearchPosts((prev) => prev.filter((item) => item.authorId !== targetUserId));
+        if (openConvo_ && openConvo_.peerUserId === targetUserId) setOpenConvoId(null);
+        if (viewUserId === targetUserId) closeProfile();
+        setToast("Аккаунт пользователя заблокирован и удалён");
+      })
+      .catch((e) => setToast("Не удалось удалить аккаунт: " + (e.message || "")))
+      .finally(() => setDeletingUserId(null));
+  }
 
   function openVideoFeed(postId) {
     const videos = homeVideos.length ? homeVideos : posts.filter((p) => p.media && p.media.type === "video");
@@ -3369,11 +3648,11 @@ function TapApp() {
     setMediaAnimDir(dir);
     setMediaViewerIdx((i) => Math.min(mediaViewer.items.length - 1, Math.max(0, i + dir)));
   }
-  function openFeedMedia(p) {
+  function openFeedMedia(p, photoIndex) {
     const items = (feedMedia && feedMedia.length ? feedMedia : [p]).map((it) => (
-      { postId: it.postId, url: it.url || it.media.url, type: (it.type || it.media.type) === "video" ? "video" : "image", title: it.title, text: it.text || it.body, author: it.author, authorHandle: it.authorHandle, authorId: it.authorId, avatarInitials: it.avatarInitials })
+      { postId: it.postId, photoIndex: it.photoIndex || 0, url: it.url || it.media.url, type: (it.type || it.media.type) === "video" ? "video" : "image", title: it.title, text: it.text || it.body, author: it.author, authorHandle: it.authorHandle, authorId: it.authorId, avatarInitials: it.avatarInitials })
     );
-    const idx = Math.max(0, items.findIndex((it) => it.postId === p.id));
+    const idx = Math.max(0, items.findIndex((it) => it.postId === p.id && it.photoIndex === (photoIndex || 0)));
     openMediaViewer(items, idx);
   }
   function startNavDrag(e) {
@@ -3574,6 +3853,8 @@ function TapApp() {
   function renderCard(p) {
     const isText = !p.media;
     const displayTitle = safeStr(p.title).trim();
+    const attachmentKind = mediaKind(p.media);
+    const attachmentDownloadUrl = safeAttachmentHref(p.media && p.media.url);
     const hasStory = p.story && p.story.frames && p.story.frames.length > 0;
     const storyBtn = hasStory ? (
       <button className="t-card-story" onClick={(e) => { e.stopPropagation(); openStory(p.story.frames); }} aria-label="Открыть историю">
@@ -3601,6 +3882,11 @@ function TapApp() {
         <button className="t-card-act comment" onClick={(e) => { e.stopPropagation(); setOpenPostId(p.id); }}>
           <MessageCircle size={12} />{p.comments.length}
         </button>
+        {!p.isMine && (
+          <button className="t-card-act report" title="Пожаловаться на пост" aria-label="Пожаловаться на пост" onClick={(e) => { e.stopPropagation(); openReport("post", p.id); }}>
+            <Flag size={13} />
+          </button>
+        )}
         {isAdmin && (
           <button className="t-card-act warn" title="Предупредить о нарушении правил" onClick={(e) => { e.stopPropagation(); setWarnPost(p); setWarnReason(""); }}>
             <ShieldAlert size={13} />
@@ -3635,11 +3921,45 @@ function TapApp() {
         ) : (
           <React.Fragment>
             <div className="t-card-media">
-              {p.media.type === "video" ? (
+              {Array.isArray(p.media.urls) ? (
+                <div className="t-card-photo-grid">
+                  {p.media.urls.map((url, photoIndex) => (
+                    <button key={photoIndex} onClick={(e) => { e.stopPropagation(); openFeedMedia(p, photoIndex); }} aria-label={"Открыть фотографию " + (photoIndex + 1)}>
+                      <img src={url} alt="" onError={imgErr} loading="lazy" />
+                    </button>
+                  ))}
+                </div>
+              ) : attachmentKind === "video" ? (
                 <button className="t-card-video-open" onClick={(e) => { e.stopPropagation(); openFeedMedia(p); }} aria-label="Открыть видео" title="Открыть видео">
                   <video src={p.media.url} muted loop playsInline autoPlay />
                   <div className="t-card-play"><span><Play size={14} fill="currentColor" /></span></div>
                 </button>
+              ) : attachmentKind === "audio" || attachmentKind === "voice" ? (
+                <div className={"t-card-attachment t-card-audio" + (attachmentKind === "voice" ? " voice" : "")} onClick={(e) => e.stopPropagation()}>
+                  <div className="t-card-attachment-head">
+                    <span className="t-card-attachment-icon"><MusicNote size={22} /></span>
+                    <span className="t-card-attachment-label">{attachmentKind === "voice" ? "Голосовое сообщение" : "Музыка"}</span>
+                  </div>
+                  <div className="t-card-attachment-title">{p.media.name || displayTitle || (attachmentKind === "voice" ? "Голосовое сообщение" : "Аудиозапись")}</div>
+                  <div className="t-card-attachment-subtitle">{p.authorHandle || p.author}</div>
+                  {attachmentKind === "voice" && (
+                    <div className="t-attachment-wave" aria-hidden="true">
+                      {Array.from({ length: 28 }, (_, i) => <span key={i} style={{ height: (20 + Math.abs(Math.sin(i * 1.7)) * 70) + "%" }} />)}
+                    </div>
+                  )}
+                  <audio src={p.media.url} controls preload="metadata" onClick={(e) => e.stopPropagation()} />
+                </div>
+              ) : attachmentKind === "file" ? (
+                <div className="t-card-attachment t-card-file" onClick={(e) => e.stopPropagation()}>
+                  <a href={attachmentDownloadUrl || undefined} download={p.media.name || displayTitle || "attachment"} rel="noreferrer" className="t-card-file-link" onClick={(e) => e.stopPropagation()}>
+                    <span className="t-card-attachment-icon"><FileAttachmentIcon size={22} /></span>
+                    <span className="t-card-file-meta">
+                      <span className="t-card-attachment-label">Файл</span>
+                      <span className="t-card-attachment-title">{p.media.name || displayTitle || "Прикреплённый файл"}</span>
+                      {mediaSizeBytes(p.media.url) > 0 && <span className="t-card-attachment-subtitle">{formatMediaSize(mediaSizeBytes(p.media.url))}</span>}
+                    </span>
+                  </a>
+                </div>
               ) : (
                 <button className="t-card-img-open" onClick={(e) => { e.stopPropagation(); openFeedMedia(p); }} aria-label="Открыть фото" title="Открыть фото">
                   <img src={p.media.url} alt="" onError={imgErr} />
@@ -3725,6 +4045,22 @@ function TapApp() {
         .t-support-sub { font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .t-support-open { color: var(--gold); font-size: 15px; flex-shrink: 0; }
         .t-support-card.t-support-admin { cursor: default; opacity: 0.85; }
+        .t-moderation-inbox { margin: 12px 0 16px; }
+        .t-moderation-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
+        .t-moderation-title { margin: 0; font-size: 13px; font-weight: 700; }
+        .t-moderation-report {
+          padding: 12px; margin-bottom: 8px; border: 1px solid var(--border);
+          border-radius: 14px; background: var(--surface);
+        }
+        .t-moderation-report-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+        .t-moderation-report-meta, .t-moderation-report-content { margin-top: 6px; color: var(--text-dim); font-size: 11px; overflow-wrap: anywhere; }
+        .t-moderation-report-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+        .t-moderation-action {
+          border: 1px solid var(--border); border-radius: 999px; padding: 7px 10px;
+          background: var(--surface); color: var(--text); font: inherit; font-size: 11px; cursor: pointer;
+        }
+        .t-moderation-action.danger { color: #E0604E; }
+        .t-moderation-action:disabled { opacity: .5; cursor: default; }
         .t-admin-panel {
           display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
           background: rgba(224,96,78,0.08); border: 1px solid rgba(224,96,78,0.35);
@@ -3745,6 +4081,9 @@ function TapApp() {
           font-family: 'Unbounded', sans-serif; font-size: 13px; padding: 12px 14px; outline: none;
         }
         .t-admin-form textarea:focus { border-color: var(--gold); }
+        .t-report-select { width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; color: var(--text); font: inherit; padding: 11px 12px; outline: none; }
+        .t-report-select:focus { border-color: var(--gold); }
+        .t-card-act.report:hover { color: #E0604E; }
         .t-card-act.warn { color: var(--text-faint); }
         .t-card-act.warn:hover { color: #E0604E; }
         .t-action-btn.warn { color: var(--text-dim); }
@@ -3955,9 +4294,21 @@ function TapApp() {
         .t-composer-actions { display: flex; justify-content: flex-end; gap: 8px; }
         .t-media-btn { display: flex; align-items: center; gap: 7px; width: fit-content; background: var(--bg); border: 1px dashed var(--border); color: var(--text-dim); padding: 8px 13px; border-radius: 10px; font-size: 12.5px; cursor: pointer; margin-bottom: 10px; transition: border-color .12s, color .12s; }
         .t-media-btn:hover { border-color: var(--gold); color: var(--text); }
+        .t-photo-picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); gap: 8px; margin-bottom: 10px; }
+        .t-photo-picker-thumb { position: relative; aspect-ratio: 1; border-radius: 9px; overflow: hidden; background: var(--bg); border: 1px solid var(--border); }
+        .t-photo-picker-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+        .t-photo-add-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; aspect-ratio: 1; border: 1px dashed var(--border); border-radius: 9px; color: var(--text-dim); font-size: 10px; text-align: center; cursor: pointer; }
+        .t-photo-add-btn:hover { border-color: var(--gold); color: var(--gold); }
+        .t-photo-count { grid-column: 1 / -1; color: var(--text-faint); font-size: 11px; }
         .t-media-preview { position: relative; width: 100%; max-height: 220px; border-radius: 10px; overflow: hidden; margin-bottom: 10px; background: var(--bg); border: 1px solid var(--border); }
         .t-media-preview img { width: 100%; max-height: 220px; object-fit: contain; display: block; }
         .t-media-preview video { width: 100%; max-height: 220px; display: block; }
+        .t-media-preview-audio { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; padding: 14px; color: var(--gold); }
+        .t-media-preview-audio span { color: var(--text); font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 100px; }
+        .t-media-preview-audio audio { width: 100%; height: 34px; accent-color: var(--gold); }
+        .t-media-preview-file { min-height: 74px; display: flex; align-items: center; gap: 10px; padding: 14px 18px; color: var(--gold); }
+        .t-media-preview-file span { color: var(--text); font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .t-media-preview-file small { color: var(--text-faint); font-size: 11px; }
         .t-media-remove { position: absolute; top: 6px; right: 6px; background: rgba(0,0,0,0.55); border: none; color: #fff; border-radius: 999px; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
         .t-btn-ghost { background: none; border: 1px solid var(--border); color: var(--text-dim); padding: 7px 14px; border-radius: 999px; font-size: 13px; cursor: pointer; font-family: 'Unbounded', sans-serif; }
         .t-btn-solid { background: var(--gold); border: none; color: #17170F; font-weight: 600; padding: 7px 16px; border-radius: 999px; font-size: 13px; cursor: pointer; font-family: 'Unbounded', sans-serif; }
@@ -3982,6 +4333,21 @@ function TapApp() {
         .t-card-media { position: relative; flex: 1; min-height: 0; background: var(--surface); display: flex; align-items: center; justify-content: center; overflow: hidden; }
         .t-card-media img, .t-card-media video { width: 100%; height: 100%; object-fit: cover; }
         .t-card-img-open { display: block; width: 100%; height: 100%; background: none; border: none; padding: 0; cursor: zoom-in; }
+        .t-card-photo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 2px; width: 100%; height: 100%; max-height: 420px; }
+        .t-card-photo-grid button { min-width: 0; min-height: 0; border: 0; padding: 0; background: var(--bg); overflow: hidden; cursor: zoom-in; }
+        .t-card-photo-grid img { display: block; width: 100%; height: 100%; object-fit: cover; }
+        .t-card-attachment { width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 9px; padding: 26px; background: radial-gradient(circle at 90% 10%, rgba(var(--gold-rgb),0.16), transparent 48%), var(--surface); }
+        .t-card-attachment-head { display: flex; align-items: center; gap: 10px; }
+        .t-card-attachment-icon { width: 44px; height: 44px; display: grid; place-items: center; flex: none; border-radius: 13px; background: rgba(var(--gold-rgb),0.14); color: var(--gold); }
+        .t-card-attachment-label { color: var(--gold); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+        .t-card-attachment-title { color: var(--text); font-size: 15px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .t-card-attachment-subtitle { color: var(--text-dim); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .t-card-attachment audio { width: 100%; height: 36px; accent-color: var(--gold); }
+        .t-card-file { align-items: stretch; }
+        .t-card-file-link { display: flex; align-items: center; gap: 12px; min-width: 0; color: inherit; text-decoration: none; }
+        .t-card-file-meta { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+        .t-attachment-wave { width: 100%; height: 34px; display: flex; align-items: center; gap: 3px; }
+        .t-attachment-wave span { flex: 1; min-width: 2px; max-width: 5px; border-radius: 999px; background: var(--gold); opacity: .8; }
         .t-card-text { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 14px; }
         .t-card-text-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
         .t-card-text-head .t-card-save { position: static; }
@@ -4100,8 +4466,9 @@ function TapApp() {
         .t-follow-btn { display: flex; align-items: center; gap: 5px; margin-left: auto; background: none; border: 1px solid var(--border); color: var(--text-dim); padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer; transition: all .15s; font-family: 'Unbounded', sans-serif; }
         .t-follow-btn:hover { border-color: var(--gold); color: var(--text); }
         .t-follow-btn.following { background: var(--gold); border-color: var(--gold); color: #17170F; }
-        .t-profile-actions { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; }
+        .t-profile-actions { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
         .t-profile-actions .t-follow-btn { margin-left: 0; }
+        .t-profile-actions .t-report-user-btn { padding: 8px 12px; }
         .t-block-btn { display: flex; align-items: center; gap: 5px; background: none; border: 1px solid var(--border); color: var(--text-dim); padding: 8px 16px; border-radius: 999px; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: all .15s; font-family: 'Unbounded', sans-serif; }
         .t-block-btn:hover { border-color: #e4554f; color: #e4554f; }
         .t-block-btn.blocked { background: #e4554f; border-color: #e4554f; color: #F4FAF7; }
@@ -4126,7 +4493,10 @@ function TapApp() {
         .t-modal-media { width: 100%; max-height: 340px; border-radius: 14px; overflow: hidden; margin-bottom: 14px; background: var(--surface); }
         .t-modal-media img { width: 100%; max-height: 340px; object-fit: contain; display: block; }
         .t-modal-media video { width: 100%; max-height: 340px; display: block; }
-        .t-modal-actions { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 10px 0; margin-bottom: 14px; }
+        .t-modal-photo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; max-height: 340px; overflow: hidden; }
+        .t-modal-photo-grid button { min-width: 0; border: 0; padding: 0; background: var(--bg); cursor: zoom-in; }
+        .t-modal-photo-grid img { width: 100%; height: 100%; max-height: 169px; object-fit: cover; }
+        .t-modal-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 10px 0; margin-bottom: 14px; }
         .t-vote-group { display: flex; align-items: center; gap: 4px; background: var(--surface); border-radius: 999px; padding: 3px 8px; }
         .t-vote-btn { background: none; border: none; cursor: pointer; color: var(--text-faint); padding: 3px; border-radius: 6px; display: flex; transition: color .12s; }
         .t-vote-btn.up.active { color: var(--gold); }
@@ -4135,6 +4505,7 @@ function TapApp() {
         .t-action-btn { display: flex; align-items: center; gap: 5px; background: var(--surface); border: none; color: var(--text-dim); font-size: 12px; padding: 8px 12px; border-radius: 999px; cursor: pointer; transition: background .12s, color .12s; font-family: 'Unbounded', sans-serif; }
         .t-action-btn:hover { background: var(--surface-hover); color: var(--text); }
         .t-action-btn.saved { color: var(--gold); }
+        .t-action-btn.report:hover { color: #E0604E; }
         .t-comments-head { font-size: 12.5px; font-weight: 700; color: var(--text-dim); margin-bottom: 10px; }
         .t-comment { display: flex; gap: 8px; font-size: 12.5px; margin-bottom: 10px; }
         .t-comment-author { color: var(--teal); font-weight: 600; flex-shrink: 0; }
@@ -4367,6 +4738,16 @@ function TapApp() {
         .t-msg-media { width: 100%; min-width: 180px; max-width: 280px; border-radius: 10px; overflow: hidden; background: var(--bg); }
         .t-msg-media img { width: 100%; max-height: 280px; object-fit: contain; display: block; }
         .t-msg-media video { width: 100%; max-height: 280px; display: block; }
+        .t-attachment-chat { width: 100%; min-width: 210px; max-width: 300px; display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); }
+        .t-attachment-chat-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+        .t-attachment-chat-icon { width: 36px; height: 36px; display: grid; place-items: center; flex: none; border-radius: 11px; background: rgba(var(--gold-rgb),0.15); color: var(--gold); }
+        .t-attachment-chat-meta { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+        .t-attachment-chat-title { color: var(--text); font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .t-attachment-chat-subtitle { color: var(--text-faint); font-size: 10.5px; }
+        .t-attachment-audio { flex-direction: column; align-items: stretch; }
+        .t-attachment-audio audio { width: 100%; height: 32px; accent-color: var(--gold); }
+        .t-attachment-file { text-decoration: none; }
+        .t-attachment-file:hover { border-color: var(--gold); }
         .t-thread-msg-media { position: relative; width: 100%; max-width: 300px; border-radius: 12px; overflow: hidden; background: var(--bg); margin-top: 6px; }
         .t-thread-msg-media img { width: 100%; max-height: 200px; object-fit: contain; display: block; }
         .t-thread-msg-media video { width: 100%; max-height: 200px; display: block; }
@@ -4418,6 +4799,10 @@ function TapApp() {
         .t-voice-play:hover { transform: scale(1.1); }
         .t-msg-block.you .t-voice-play { background: rgba(244,250,247,0.2); color: #F4FAF7; }
         .t-msg-block.them .t-voice-play { background: var(--gold); color: #F4FAF7; }
+        .t-voice-wave { flex: 1; min-width: 75px; height: 30px; display: flex; align-items: center; gap: 2px; }
+        .t-voice-wave span { flex: 1; min-width: 1px; max-width: 4px; border-radius: 2px; background: rgba(127,127,127,0.4); }
+        .t-voice-wave span.played { background: var(--gold); }
+        .t-msg-block.you .t-voice-wave span.played { background: #F4FAF7; }
         .t-voice-track { flex: 1; height: 4px; border-radius: 999px; background: rgba(127,127,127,0.25); overflow: hidden; }
         .t-voice-track span { display: block; height: 100%; width: 34%; border-radius: 999px; background: var(--gold); }
         .t-msg-block.you .t-voice-track span { background: #F4FAF7; }
@@ -4793,7 +5178,7 @@ function TapApp() {
                   </div>
                 )}
                 <button className="t-btn-solid" onClick={() => {
-                  setComposer({ title: "", body: query.trim(), mediaUrl: "", mediaType: null, mediaName: "" });
+                  setComposer({ title: "", body: query.trim(), mediaUrl: "", mediaType: null, mediaName: "", photos: [] });
                   setSearchOverlayOpen(false);
                   setComposerOpen(true);
                 }}>Создать пост «{query.trim()}»</button>
@@ -4878,7 +5263,7 @@ function TapApp() {
                               <span className="t-srow-score">▲ {formatScore(p.score)}</span>
                             </div>
                           </div>
-                          {p.media && p.media.url && p.media.type === "image" && <img className="t-srow-thumb" src={p.media.url} alt="" loading="lazy" />}
+                          {p.media && ((p.media.urls && p.media.urls[0]) || p.media.url) && p.media.type === "image" && <img className="t-srow-thumb" src={(p.media.urls && p.media.urls[0]) || p.media.url} alt="" loading="lazy" />}
                         </div>
                       );
                     })}
@@ -4952,10 +5337,38 @@ function TapApp() {
                     </div>
                   )}
 
-                  {composer.mediaUrl ? (
+                  {composer.photos.length ? (
+                    <div className="t-photo-picker-grid">
+                      {composer.photos.map((photo, index) => (
+                        <div className="t-photo-picker-thumb" key={photo.url}>
+                          <img src={photo.url} alt={photo.name || ""} />
+                          <button type="button" className="t-media-remove" aria-label="Удалить фотографию" onClick={() => removeComposerPhoto(index)}><X size={14} /></button>
+                        </div>
+                      ))}
+                      {composer.photos.length < 10 && (
+                        <label className="t-photo-add-btn">
+                          <Image size={18} />
+                          {composerPhotoLoading ? "Загрузка..." : "Добавить фото"}
+                          <input type="file" accept="image/jpeg,image/png,image/gif,image/webp,image/avif" multiple onChange={handlePhotoFiles} disabled={composerPhotoLoading} hidden />
+                        </label>
+                      )}
+                      <div className="t-photo-count">{composer.photos.length}/10 фото</div>
+                    </div>
+                  ) : composer.mediaUrl ? (
                     <div className="t-media-preview">
-                      {composer.mediaType === "video" ? (
+                      {mediaKind(composer.mediaType) === "video" ? (
                         <video src={composer.mediaUrl} controls />
+                      ) : mediaKind(composer.mediaType) === "audio" ? (
+                        <div className="t-media-preview-audio">
+                          <MusicNote size={18} />
+                          <span>{composer.mediaName || "Музыка"}</span>
+                          <audio src={composer.mediaUrl} controls />
+                        </div>
+                      ) : mediaKind(composer.mediaType) === "file" ? (
+                        <div className="t-media-preview-file">
+                          <FileAttachmentIcon size={20} />
+                          <span>{composer.mediaName || "Прикреплённый файл"}</span>
+                        </div>
                       ) : (
                         <img src={composer.mediaUrl} alt="" />
                       )}
@@ -4964,14 +5377,14 @@ function TapApp() {
                   ) : (
                     <label className="t-media-btn">
                       <Image size={15} />
-                      Фото или видео
-                      <input type="file" accept="image/*,video/*" onChange={handleMediaFile} hidden />
+                      Фото (до 10), видео, аудио или файл
+                      <input type="file" multiple onChange={handleComposerFiles} disabled={composerPhotoLoading} hidden />
                     </label>
                   )}
 
                   <div className="t-composer-actions">
                     <button type="button" className="t-btn-ghost" onClick={() => { setComposerPollOpen(false); setComposerOpen(false); }}>Отмена</button>
-                    <button type="submit" className="t-btn-solid" disabled={!composer.title.trim() && !stripHtml(composer.body).trim() && !composer.mediaUrl && !composerPollOpen}>Опубликовать</button>
+                    <button type="submit" className="t-btn-solid" disabled={composerPhotoLoading || (!composer.title.trim() && !stripHtml(composer.body).trim() && !composer.mediaUrl && !composer.photos.length && !composerPollOpen)}>Опубликовать</button>
                   </div>
                 </form>
               )}
@@ -5400,7 +5813,7 @@ function TapApp() {
               <div className="t-msgs-head">
                 <div className="t-msgs-title">Сообщения</div>
               </div>
-              {!showNewMsg && support && !isAdmin && (
+              {!showNewMsg && support && !isDeveloper && !isAdmin && (
                 <button type="button" className={"t-support-card" + (supportConvo() && supportConvo().unread ? " unread" : "")} onClick={openSupport}>
                   <span className="t-support-icon"><LifeBuoy size={18} /></span>
                   <span className="t-support-main">
@@ -5418,6 +5831,65 @@ function TapApp() {
                     <span className="t-support-sub">Отвечайте на обращения пользователей прямо в этой ленте чатов</span>
                   </span>
                 </div>
+              )}
+              {isDeveloper && !showNewMsg && (
+                <section className="t-moderation-inbox">
+                  <div className="t-moderation-heading">
+                    <div className="t-moderation-title">Жалобы пользователей</div>
+                    <button type="button" className="t-moderation-action" onClick={loadModerationReports} disabled={moderationLoading}>
+                      {moderationLoading ? "Обновляем…" : "Обновить"}
+                    </button>
+                  </div>
+                  {moderationLoading ? (
+                    <div className="t-empty">Загружаем жалобы…</div>
+                  ) : moderationReports.length === 0 ? (
+                    <div className="t-empty">Новых жалоб нет</div>
+                  ) : moderationReports.map((report) => (
+                    <article className="t-moderation-report" key={report.id}>
+                      <div className="t-moderation-report-head">
+                        <strong>{report.reporterName} {report.reporterHandle}</strong>
+                        <span>{report.targetType === "user" ? "На пользователя" : "На пост"}</span>
+                      </div>
+                      <div className="t-moderation-report-meta">
+                        Причина: {({
+                          spam: "Спам", harassment: "Травля", hate_speech: "Разжигание ненависти",
+                          violence: "Насилие", sexual_content: "Недопустимый контент",
+                          illegal: "Незаконный контент", impersonation: "Выдача себя за другого",
+                          other: "Другое",
+                        })[report.reason] || report.reason}
+                      </div>
+                      {report.subjectName && (
+                        <div className="t-moderation-report-meta">
+                          Объект: {report.subjectName} {report.subjectHandle}
+                        </div>
+                      )}
+                      {(report.postTitle || report.postBody) && (
+                        <div className="t-moderation-report-content">
+                          {report.postTitle} {report.postBody}
+                        </div>
+                      )}
+                      {report.details && <div className="t-moderation-report-content">{report.details}</div>}
+                      <div className="t-moderation-report-actions">
+                        <button
+                          type="button"
+                          className="t-moderation-action"
+                          disabled={!me || report.reporterId === me.id}
+                          onClick={() => startChat(report.reporterId)}
+                        >
+                          Ответить в чате
+                        </button>
+                        <button
+                          type="button"
+                          className="t-moderation-action danger"
+                          disabled={!report.subjectUserId || !me || report.subjectUserId === me.id || deletingUserId != null}
+                          onClick={() => deleteReportedUser(report)}
+                        >
+                          {deletingUserId === report.subjectUserId ? "Удаляем…" : "Заблокировать и удалить аккаунт"}
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </section>
               )}
               {showNewMsg ? (
                 <div>
@@ -5497,6 +5969,9 @@ function TapApp() {
                 {openConvo_.messages.map((m, i) => {
                   const prev = openConvo_.messages[i - 1];
                   const next = openConvo_.messages[i + 1];
+                  const messageMediaKind = mediaKind(m.media);
+                  const attachmentDownloadUrl = safeAttachmentHref(m.media && m.media.url);
+                  const voiceMessage = messageMediaKind === "voice" || (messageMediaKind === "audio" && (m.audioCipher || safeStr(m.text).startsWith("🎤")));
                   const grouped = prev && prev.from === m.from;
                   const last = !(next && next.from === m.from);
                   return (
@@ -5531,18 +6006,39 @@ function TapApp() {
                             <div className="t-chat-poll" onClick={(e) => e.stopPropagation()}>
                               <tap-poll poll-id={String(m.pollId)} ref={(el) => { if (el) el.decodePoll = decodePollForChat; }} />
                             </div>
-                          ) : m.media && m.media.type && (m.media.type === "image" || m.media.type.indexOf("video") === 0) ? (
+                          ) : messageMediaKind === "image" || messageMediaKind === "video" ? (
                             <div className="t-msg-media" style={{ cursor: "zoom-in" }} onClick={(e) => { e.stopPropagation(); openMediaViewer([{ url: m.media.url, type: m.media.type.indexOf("video") === 0 ? "video" : "image", title: "", text: "", author: openConvo_.name, authorHandle: "", authorId: openConvo_.peerUserId, avatarInitials: openConvo_.avatarInitials }], 0); }}>
                               {m.media.type.indexOf("video") === 0 ? <video src={m.media.url} controls /> : <img src={m.media.url} alt="" onError={imgErr} />}
                             </div>
-                          ) : m.media && m.media.type && m.media.type.indexOf("audio") === 0 ? (
+                          ) : voiceMessage ? (
                             <span className="t-voice">
-                              <button className={"t-voice-play " + m.from} onClick={(e) => { e.stopPropagation(); toggleVoicePlay(m); }}>
+                              <button className={"t-voice-play " + m.from} aria-label={voicePlayId === m.id ? "Пауза" : "Воспроизвести"} onClick={(e) => { e.stopPropagation(); toggleVoicePlay(m); }}>
                                 {voicePlayId === m.id ? <Pause size={13} /> : <Play size={13} />}
                               </button>
-                              <span className="t-voice-track"><span /></span>
+                              <span className="t-voice-wave" aria-hidden="true">
+                                {Array.from({ length: 28 }, (_, j) => <span key={j} className={voicePlayId === m.id && j < 10 ? "played" : ""} style={{ height: (20 + Math.abs(Math.sin(j * 1.7)) * 70) + "%" }} />)}
+                              </span>
                               <span className="t-voice-dur">{fmtDur(voiceDurFromText(m.text))}</span>
                             </span>
+                          ) : messageMediaKind === "audio" ? (
+                            <div className="t-attachment-chat t-attachment-audio" onClick={(e) => e.stopPropagation()}>
+                              <div className="t-attachment-chat-head">
+                                <span className="t-attachment-chat-icon"><MusicNote size={18} /></span>
+                                <span className="t-attachment-chat-meta">
+                                  <span className="t-attachment-chat-title">{m.media.name || safeStr(m.text) || "Аудиозапись"}</span>
+                                  <span className="t-attachment-chat-subtitle">Музыка</span>
+                                </span>
+                              </div>
+                              <audio src={m.media.url} controls preload="metadata" />
+                            </div>
+                          ) : messageMediaKind === "file" ? (
+                            <a className="t-attachment-chat t-attachment-file" href={attachmentDownloadUrl || undefined} download={m.media.name || safeStr(m.text) || "attachment"} rel="noreferrer" onClick={(e) => e.stopPropagation()}>
+                              <span className="t-attachment-chat-icon"><FileAttachmentIcon size={19} /></span>
+                              <span className="t-attachment-chat-meta">
+                                <span className="t-attachment-chat-title">{m.media.name || safeStr(m.text) || "Прикреплённый файл"}</span>
+                                <span className="t-attachment-chat-subtitle">{mediaSizeBytes(m.media.url) > 0 ? formatMediaSize(mediaSizeBytes(m.media.url)) : "Файл"}</span>
+                              </span>
+                            </a>
                           ) : (
                             <>{m.text}</>
                           )}
@@ -5597,9 +6093,9 @@ function TapApp() {
                   ) : (
                     <React.Fragment>
                       <button className="t-chat-poll-toggle" type="button" onClick={() => setChatPollOpen((open) => !open)} title="Создать голосование" aria-label="Создать голосование"><Plus size={16} /></button>
-                      <label className="t-msg-attach" title="Прикрепить фото или видео">
-                        <Image size={17} />
-                        <input type="file" accept="image/*,video/*" onChange={handleMsgMediaFile} hidden />
+                      <label className="t-msg-attach" title="Прикрепить фото, аудио или файл">
+                        <Paperclip size={17} />
+                        <input type="file" onChange={handleMsgMediaFile} hidden />
                       </label>
                       <button className="t-mic-btn" onClick={startVoice} title="Голосовое сообщение"><Mic size={17} /></button>
                       <input placeholder="Сообщение" value={draftMsg} onChange={(e) => setConvoDraft(openConvoId, e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") sendMessage(); }} />
@@ -5609,7 +6105,19 @@ function TapApp() {
                 </div>
                 {msgMedia.url && (
                   <div className="t-thread-msg-media">
-                    {msgMedia.type === "video" ? <video src={msgMedia.url} controls /> : <img src={msgMedia.url} alt="" />}
+                    {mediaKind(msgMedia.type) === "video" ? <video src={msgMedia.url} controls /> : mediaKind(msgMedia.type) === "audio" ? (
+                      <div className="t-media-preview-audio">
+                        <MusicNote size={18} />
+                        <span>{msgMedia.name || "Музыка"}</span>
+                        <audio src={msgMedia.url} controls />
+                      </div>
+                    ) : mediaKind(msgMedia.type) === "file" ? (
+                      <div className="t-media-preview-file">
+                        <FileAttachmentIcon size={20} />
+                        <span>{msgMedia.name || "Прикреплённый файл"}</span>
+                        <small>{formatMediaSize(msgMedia.size || mediaSizeBytes(msgMedia.url))}</small>
+                      </div>
+                    ) : <img src={msgMedia.url} alt="" />}
                     <button type="button" className="t-media-remove" onClick={() => setMsgMedia({ url: "", type: null })}><X size={14} /></button>
                   </div>
                 )}
@@ -5789,11 +6297,17 @@ function TapApp() {
                 </div>
                 {!viewUser.isMine && (
                   <div className="t-profile-actions">
+                    <button className="t-follow-btn" onClick={() => messageProfileUser(viewUser.id)}>
+                      <MessageCircle size={13} />Написать сообщение
+                    </button>
                     <button className={"t-follow-btn" + (viewUser.followed ? " following" : "")} onClick={() => toggleFollow(viewUser.id)}>
                       {viewUser.followed ? <React.Fragment><Check size={13} />Наблюдаете</React.Fragment> : <React.Fragment><UserPlus size={13} />Наблюдать</React.Fragment>}
                     </button>
                     <button className={"t-block-btn" + (viewUser.blockedByMe ? " blocked" : "")} onClick={() => toggleBlock(viewUser.id)}>
                       {viewUser.blockedByMe ? <React.Fragment><Check size={13} />Разблокировать</React.Fragment> : <React.Fragment><Ban size={13} />Заблокировать</React.Fragment>}
+                    </button>
+                    <button className="t-block-btn t-report-user-btn" onClick={() => openReport("user", viewUser.id)}>
+                      <Flag size={13} />Пожаловаться
                     </button>
                   </div>
                 )}
@@ -5863,6 +6377,25 @@ function TapApp() {
             <div key={settingsTab} className={"t-settings-screen-body t-settings-screen-body-anim" + (tabDir < 0 ? " back" : "")}>
               {settingsTab === "interface" && (
                 <div className="t-settings-group">
+                  <div className="t-settings-row">
+                    <div className="t-settings-info">
+                      <div className="t-settings-row-title">Язык</div>
+                      <div className="t-settings-row-sub">Немецкий, английский или русский</div>
+                    </div>
+                    <div className="t-theme-toggle t-language-toggle" role="group" aria-label="Выбор языка">
+                      {LANGUAGES.map((lang) => (
+                        <button
+                          key={lang.id}
+                          type="button"
+                          className={language === lang.id ? "active" : ""}
+                          aria-pressed={language === lang.id}
+                          onClick={() => setLanguage(lang.id)}
+                        >
+                          {lang.short}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <div className="t-settings-section-title">Значки панели</div>
                   <div className="t-settings-row-sub t-nav-hint">Перетащите значок на панели, чтобы поменять местами. Здесь можно скрыть или вернуть нужные. «Профиль» скрыть нельзя, минимум должно остаться 2 значка.</div>
                   {navItems.filter((id) => NAV_CATALOG[id]).map((id, idx) => {
@@ -6328,6 +6861,41 @@ function TapApp() {
         </div>
       )}
 
+      {reportTarget && (
+        <div className="t-modal-backdrop" onClick={() => setReportTarget(null)}>
+          <div className="t-modal t-settings" onClick={(e) => e.stopPropagation()}>
+            <div className="t-modal-close"><button onClick={() => setReportTarget(null)} aria-label="Закрыть"><X size={16} /></button></div>
+            <div className="t-settings-title"><Flag size={17} />{reportTarget.type === "user" ? "Жалоба на аккаунт" : "Жалоба на пост"}</div>
+            <div className="t-settings-side-note">Жалоба будет рассмотрена конфиденциально.</div>
+            <form className="t-admin-form" onSubmit={(e) => { e.preventDefault(); submitReport(); }}>
+              <select className="t-report-select" value={reportReason} onChange={(e) => setReportReason(e.target.value)} required>
+                <option value="">Выберите причину</option>
+                <option value="spam">Спам или мошенничество</option>
+                <option value="harassment">Оскорбления или травля</option>
+                <option value="hate_speech">Язык ненависти</option>
+                <option value="violence">Угрозы или призывы к насилию</option>
+                <option value="sexual_content">Недопустимый сексуальный контент</option>
+                <option value="illegal">Незаконный контент</option>
+                <option value="impersonation">Выдаёт себя за другого</option>
+                <option value="other">Другое</option>
+              </select>
+              <textarea
+                placeholder="Комментарий (необязательно)"
+                value={reportDetails}
+                maxLength={1000}
+                onChange={(e) => setReportDetails(e.target.value)}
+              />
+              <div className="t-profile-edit-actions">
+                <button type="button" className="t-btn-ghost" onClick={() => setReportTarget(null)}>Отмена</button>
+                <button type="submit" className="t-danger-btn" disabled={reportBusy || !reportReason}>
+                  {reportBusy ? "Отправка…" : <React.Fragment><Flag size={15} />Отправить жалобу</React.Fragment>}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {openPost && (
         <div className="t-modal-backdrop" onClick={() => setOpenPostId(null)}>
           <div className="t-modal" onClick={(e) => e.stopPropagation()}>
@@ -6350,11 +6918,40 @@ function TapApp() {
             )}
             {openPost.title && <h3 className="t-modal-title">{openPost.title}</h3>}
             {openPost.media && (
-              <div className="t-modal-media" style={{ cursor: "zoom-in" }} onClick={(e) => { e.stopPropagation(); openMediaViewer([{ url: openPost.media.url, type: openPost.media.type === "video" ? "video" : "image", title: openPost.title, text: openPost.body, author: openPost.author, authorHandle: openPost.authorHandle, authorId: openPost.authorId, avatarInitials: openPost.avatarInitials }], 0); }}>
+              <div className="t-modal-media">
                 {openPost.media.type === "video" ? (
                   <video src={openPost.media.url} controls />
+                ) : Array.isArray(openPost.media.urls) ? (
+                  <div className="t-modal-photo-grid">
+                    {openPost.media.urls.map((url, photoIndex) => (
+                      <button key={photoIndex} onClick={(e) => {
+                        e.stopPropagation();
+                        const items = openPost.media.urls.map((photoUrl) => ({
+                          url: photoUrl, type: "image", title: openPost.title, text: openPost.body,
+                          author: openPost.author, authorHandle: openPost.authorHandle,
+                          authorId: openPost.authorId, avatarInitials: openPost.avatarInitials,
+                        }));
+                        openMediaViewer(items, photoIndex);
+                      }}>
+                        <img src={url} alt="" onError={imgErr} />
+                      </button>
+                    ))}
+                  </div>
                 ) : (
-                  <img src={openPost.media.url} alt="" onError={imgErr} />
+                  <img
+                    src={openPost.media.url}
+                    alt=""
+                    onError={imgErr}
+                    style={{ cursor: "zoom-in" }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openMediaViewer([{
+                        url: openPost.media.url, type: "image", title: openPost.title, text: openPost.body,
+                        author: openPost.author, authorHandle: openPost.authorHandle,
+                        authorId: openPost.authorId, avatarInitials: openPost.avatarInitials,
+                      }], 0);
+                    }}
+                  />
                 )}
               </div>
             )}
@@ -6372,6 +6969,9 @@ function TapApp() {
                 </button>
               )}
               <button className={"t-action-btn" + (openPost.saved ? " saved" : "")} onClick={() => toggleSave(openPost.id)}><Bookmark size={14} fill={openPost.saved ? "currentColor" : "none"} />{openPost.saved ? "Сохранено" : "Сохранить"}</button>
+              {!openPost.isMine && (
+                <button className="t-action-btn report" onClick={() => openReport("post", openPost.id)}><Flag size={14} />Пожаловаться</button>
+              )}
               {isAdmin && (
                 <button className="t-action-btn warn" onClick={() => { setWarnPost(openPost); setWarnReason(""); }}><ShieldAlert size={14} />Предупредить</button>
               )}
