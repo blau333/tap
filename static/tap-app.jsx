@@ -2787,13 +2787,6 @@ function TapApp() {
                 </form>
               )}
 
-              <div className="t-refresh-row">
-                <span className="t-refresh-time">{lastUpdated ? "Обновлено " + lastUpdated.toLocaleTimeString() : "Лента обновляется автоматически"}</span>
-                <button className="t-refresh-btn" onClick={refreshFeed} disabled={refreshing}>
-                  <RefreshCw size={13} />{refreshing ? "Обновление..." : "Обновить"}
-                </button>
-              </div>
-
               <div className="t-sorts">
                 {SORTS.map((s) => {
                   const Icon = s.icon;

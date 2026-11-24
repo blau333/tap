@@ -128,6 +128,17 @@ CREATE TABLE IF NOT EXISTS conversations (
     CONSTRAINT fk_conversations_owner FOREIGN KEY (owner_user_id) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS conversation_members (
+    conversation_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    role VARCHAR(16) NOT NULL DEFAULT 'member',
+    unread TINYINT NOT NULL DEFAULT 0,
+    joined_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (conversation_id, user_id),
+    CONSTRAINT fk_conversation_members_conversation FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+    CONSTRAINT fk_conversation_members_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS conversation_typing (
     conversation_id BIGINT NOT NULL,
     user_id         BIGINT NOT NULL,
@@ -225,6 +236,15 @@ CREATE TABLE IF NOT EXISTS saved_posts (
     CONSTRAINT fk_saved_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS hidden_posts (
+    post_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (post_id, user_id),
+    CONSTRAINT fk_hidden_post FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
+    CONSTRAINT fk_hidden_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS community_members (
     community_id BIGINT NOT NULL,
     user_id      BIGINT NOT NULL,
@@ -263,6 +283,25 @@ CREATE TABLE IF NOT EXISTS content_reports (
     UNIQUE KEY uq_content_reports_reporter_target (reporter_user_id, target_type, target_id),
     KEY idx_content_reports_status_created (status, created_at),
     CONSTRAINT fk_content_reports_reporter FOREIGN KEY (reporter_user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS moderation_actions (
+    id              BIGINT PRIMARY KEY AUTO_INCREMENT,
+    moderator_user_id BIGINT NOT NULL,
+    target_user_id  BIGINT NOT NULL,
+    target_name     VARCHAR(120) NOT NULL,
+    target_handle   VARCHAR(120) NOT NULL,
+    report_id       BIGINT NULL,
+    action          VARCHAR(24) NOT NULL,
+    reason          VARCHAR(1000) NOT NULL,
+    created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_moderation_actions_created (created_at),
+    CONSTRAINT fk_moderation_actions_moderator FOREIGN KEY (moderator_user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS prohibited_topics (
+    phrase          VARCHAR(100) PRIMARY KEY,
+    created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS post_stories (
@@ -379,6 +418,19 @@ async fn ensure_fulltext(
 }
 
 async fn migrate(pool: &MySqlPool) -> anyhow::Result<()> {
+    let prohibited_topic_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM prohibited_topics")
+            .fetch_one(pool)
+            .await?;
+    if prohibited_topic_count == 0 {
+        for phrase in ["наркотик", "наркота", "казино", "азартные игры"] {
+            sqlx::query("INSERT IGNORE INTO prohibited_topics (phrase) VALUES (?)")
+                .bind(phrase)
+                .execute(pool)
+                .await?;
+        }
+    }
+
     ensure_column(pool, "users", "email", "email VARCHAR(120) NOT NULL DEFAULT '' AFTER name").await?;
 
     ensure_column(pool, "users", "email_verified", "email_verified TINYINT NOT NULL DEFAULT 0 AFTER password_hash").await?;
@@ -415,6 +467,11 @@ async fn migrate(pool: &MySqlPool) -> anyhow::Result<()> {
     ensure_column(pool, "posts", "page_id", "page_id BIGINT NULL DEFAULT NULL AFTER category").await?;
     ensure_column(pool, "posts", "repost_of_id", "repost_of_id BIGINT NULL DEFAULT NULL AFTER page_id").await?;
     ensure_column(pool, "posts", "poll_id", "poll_id BIGINT NULL DEFAULT NULL AFTER repost_of_id").await?;
+    ensure_column(pool, "posts", "status", "status VARCHAR(16) NOT NULL DEFAULT 'published' AFTER poll_id").await?;
+    ensure_column(pool, "posts", "publish_at", "publish_at DATETIME NULL DEFAULT NULL AFTER status").await?;
+    sqlx::query("UPDATE posts SET status = 'published' WHERE status = '' OR status IS NULL")
+        .execute(pool)
+        .await?;
 
     // Interests: page topics + the user's chosen interests (comma-joined).
     ensure_column(pool, "communities", "interest", "interest VARCHAR(32) NOT NULL DEFAULT '' AFTER icon_emoji").await?;
@@ -445,6 +502,8 @@ async fn migrate(pool: &MySqlPool) -> anyhow::Result<()> {
 
     ensure_column(pool, "conversations", "owner_user_id", "owner_user_id BIGINT NOT NULL DEFAULT 0 AFTER id").await?;
     ensure_column(pool, "conversations", "peer_user_id", "peer_user_id BIGINT NOT NULL DEFAULT 0 AFTER owner_user_id").await?;
+    ensure_column(pool, "conversations", "is_group", "is_group TINYINT NOT NULL DEFAULT 0 AFTER peer_user_id").await?;
+    ensure_column(pool, "conversations", "title", "title VARCHAR(160) NOT NULL DEFAULT '' AFTER is_group").await?;
     ensure_column(pool, "conversations", "created_at", "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP AFTER unread").await?;
 
     // Per-participant unread for shared (two-sided) conversations.

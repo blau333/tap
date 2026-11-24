@@ -7,7 +7,7 @@ use base64::Engine;
 use chrono::{NaiveDateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::MySqlPool;
+use sqlx::{MySql, MySqlPool, Transaction};
 
 use crate::auth::ApiUser;
 
@@ -17,6 +17,57 @@ const MAX_POST_PHOTOS: usize = 10;
 const MAX_POST_PHOTO_BYTES: usize = 8 * 1024 * 1024;
 const MAX_POST_PHOTOS_STORAGE_BYTES: usize = 15 * 1024 * 1024;
 const DEVELOPER_EMAIL: &str = "developer@kolo.demo";
+const MAX_PROHIBITED_TOPICS: usize = 100;
+const MAX_PROHIBITED_TOPIC_LENGTH: usize = 100;
+const PROMOTION_TERMS: &[&str] = &[
+    "продам",
+    "продаю",
+    "продаем",
+    "продажа",
+    "продается",
+    "продаются",
+    "купить",
+    "куплю",
+    "купите",
+    "покупай",
+    "покупайте",
+    "заказать",
+    "закажи",
+    "закажите",
+    "доставка",
+    "доставим",
+    "цена",
+    "цены",
+    "стоимость",
+    "прайс",
+    "в наличии",
+    "оптом",
+    "пишите в лс",
+    "напишите в лс",
+    "в личку",
+    "в лс",
+    "промокод",
+    "бонус",
+    "скидка",
+    "акция",
+    "выиграй",
+    "пополните",
+    "пополнение",
+    "депозит",
+    "вывод",
+    "регистрируйся",
+    "играй сейчас",
+    "принимаю заказы",
+    "по ссылке",
+    "телеграм",
+    "telegram",
+    "buy now",
+    "for sale",
+    "order now",
+    "discount",
+    "promo code",
+    "sign up",
+];
 
 fn err<E: std::fmt::Display>(e: E) -> (StatusCode, String) {
     (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
@@ -92,6 +143,70 @@ fn search_boolean_terms(q: &str) -> String {
 fn like_pattern(q: &str) -> String {
     let escaped = q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
     format!("%{escaped}%")
+}
+
+fn normalize_policy_text(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|ch| {
+            if ch == 'ё' {
+                'е'
+            } else if ch.is_alphanumeric() {
+                ch
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn contains_policy_phrase(text: &str, phrase: &str) -> bool {
+    if phrase.contains(' ') {
+        return format!(" {text} ").contains(&format!(" {phrase} "));
+    }
+
+    text.split_whitespace()
+        .any(|word| word == phrase || word.starts_with(phrase))
+}
+
+fn is_prohibited_promotion(content: &str, topics: &[String]) -> bool {
+    let normalized_content = normalize_policy_text(content);
+    if normalized_content.is_empty()
+        || !PROMOTION_TERMS.iter().any(|term| {
+            contains_policy_phrase(&normalized_content, &normalize_policy_text(term))
+        })
+    {
+        return false;
+    }
+
+    topics.iter().any(|topic| {
+        let normalized_topic = normalize_policy_text(topic);
+        !normalized_topic.is_empty()
+            && contains_policy_phrase(&normalized_content, &normalized_topic)
+    })
+}
+
+async fn validate_post_topic_policy(
+    pool: &MySqlPool,
+    content: &str,
+) -> Result<(), (StatusCode, String)> {
+    let topics: Vec<String> = sqlx::query_scalar(
+        "SELECT phrase FROM prohibited_topics ORDER BY phrase",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(err)?;
+
+    if is_prohibited_promotion(content, &topics) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "нельзя публиковать рекламу или продвижение запрещённой темы".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Classic Levenshtein distance over Unicode characters (works for Cyrillic).
@@ -289,6 +404,7 @@ async fn load_author(pool: &MySqlPool, user_id: i64) -> Result<(String, String),
         "SELECT name, avatar_initials FROM users WHERE id = ?",
     )
     .bind(user_id)
+    .bind(user_id)
     .fetch_one(pool)
     .await
     .map_err(err)
@@ -311,6 +427,8 @@ async fn build_posts(
              LEFT JOIN posts o ON o.id = p.repost_of_id
              LEFT JOIN users ou ON ou.id = o.user_id
              WHERE p.page_id = ?
+               AND p.status = 'published'
+               AND p.publish_at IS NULL
              ORDER BY p.created_at DESC, p.id DESC",
         )
         .bind(pid)
@@ -325,6 +443,8 @@ async fn build_posts(
              LEFT JOIN posts o ON o.id = p.repost_of_id
              LEFT JOIN users ou ON ou.id = o.user_id
              WHERE p.user_id = ?
+               AND p.status = 'published'
+               AND p.publish_at IS NULL
              ORDER BY p.created_at DESC, p.id DESC",
         )
         .bind(uid)
@@ -338,10 +458,14 @@ async fn build_posts(
              FROM posts p JOIN users u ON u.id = p.user_id
              LEFT JOIN posts o ON o.id = p.repost_of_id
              LEFT JOIN users ou ON ou.id = o.user_id
-             WHERE p.page_id IS NULL
+                  WHERE p.page_id IS NULL
+                    AND p.status = 'published'
+                    AND p.publish_at IS NULL
                AND u.id NOT IN (SELECT blocked_user_id FROM blocks WHERE blocker_user_id = ?)
+                    AND p.id NOT IN (SELECT post_id FROM hidden_posts WHERE user_id = ?)
              ORDER BY p.created_at DESC, p.id DESC",
         )
+        .bind(user_id)
         .bind(user_id)
         .fetch_all(pool)
         .await
@@ -538,6 +662,28 @@ async fn build_conversation(
     user_id: i64,
     convo_id: i64,
 ) -> Result<Value, (StatusCode, String)> {
+    let group_meta: Option<(i64, String)> = sqlx::query_as(
+        "SELECT is_group, title FROM conversations WHERE id = ?",
+    )
+    .bind(convo_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(err)?;
+    let is_group = group_meta.as_ref().map(|(v, _)| *v == 1).unwrap_or(false);
+    if is_group {
+        let member_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM conversation_members WHERE conversation_id = ? AND user_id = ?",
+        )
+        .bind(convo_id)
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .map_err(err)?;
+        if member_count == 0 {
+            return Err((StatusCode::NOT_FOUND, "conversation not found".to_string()));
+        }
+    }
+
     let r: Option<ConversationApiRow> = sqlx::query_as::<_, ConversationApiRow>(
         "SELECT c.id, c.owner_user_id, c.peer_user_id,
                 COALESCE(ou.name, '') AS owner_name, COALESCE(ou.avatar_initials, '') AS owner_initials,
@@ -549,9 +695,13 @@ async fn build_conversation(
          FROM conversations c
          LEFT JOIN users ou ON ou.id = c.owner_user_id
          LEFT JOIN users pu ON pu.id = c.peer_user_id
-         WHERE c.id = ? AND (c.owner_user_id = ? OR c.peer_user_id = ?)",
+         WHERE c.id = ? AND (
+             c.owner_user_id = ? OR c.peer_user_id = ? OR
+             EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id = c.id AND cm.user_id = ?)
+         )",
     )
     .bind(convo_id)
+    .bind(user_id)
     .bind(user_id)
     .bind(user_id)
     .fetch_optional(pool)
@@ -640,6 +790,49 @@ async fn build_conversation(
         })
         .collect();
 
+    if is_group {
+        let title = group_meta.as_ref().map(|(_, title)| title.as_str()).unwrap_or("Групповой чат");
+        let participants: Vec<Value> = sqlx::query_as::<_, (i64, String, String, String)>(
+            "SELECT u.id, u.name, u.handle, u.avatar_initials
+             FROM conversation_members cm JOIN users u ON u.id = cm.user_id
+             WHERE cm.conversation_id = ?
+             ORDER BY cm.role DESC, u.name",
+        )
+        .bind(r.id)
+        .fetch_all(pool)
+        .await
+        .map_err(err)?
+        .into_iter()
+        .map(|(id, name, handle, initials)| json!({
+            "id": id, "name": name, "handle": handle, "avatarInitials": initials
+        }))
+        .collect();
+        let unread: i64 = sqlx::query_scalar(
+            "SELECT unread FROM conversation_members WHERE conversation_id = ? AND user_id = ?",
+        )
+        .bind(r.id)
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(err)?
+        .unwrap_or(0);
+
+        return Ok(json!({
+            "id": r.id,
+            "name": title,
+            "avatarInitials": "",
+            "peerUserId": 0,
+            "isGroup": true,
+            "participants": participants,
+            "time": time_label(r.created_at),
+            "unread": unread > 0,
+            "lastSeen": null,
+            "blockedByMe": false,
+            "blockedMe": false,
+            "messages": messages,
+        }));
+    }
+
     Ok(json!({
         "id": r.id,
         "name": peer_name,
@@ -656,9 +849,12 @@ async fn build_conversation(
 
 async fn build_conversations(pool: &MySqlPool, user_id: i64) -> Result<Vec<Value>, (StatusCode, String)> {
     let ids: Vec<i64> = sqlx::query_scalar(
-        "SELECT id FROM conversations WHERE owner_user_id = ? OR peer_user_id = ?
-         ORDER BY created_at DESC, id DESC",
+        "SELECT c.id FROM conversations c
+         WHERE c.owner_user_id = ? OR c.peer_user_id = ?
+            OR EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id = c.id AND cm.user_id = ?)
+         ORDER BY c.created_at DESC, c.id DESC",
     )
+    .bind(user_id)
     .bind(user_id)
     .bind(user_id)
     .fetch_all(pool)
@@ -784,6 +980,10 @@ pub struct CreatePostPayload {
     pub media_urls: Vec<String>,
     #[serde(default)]
     pub poll: Option<crate::polls::PollDraft>,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub scheduled_at: Option<String>,
 }
 
 pub async fn create_post(
@@ -793,6 +993,24 @@ pub async fn create_post(
 ) -> ApiResult {
     let title = payload.title.trim().to_string();
     let body = payload.body.trim().to_string();
+    let requested_status = payload.status.trim();
+    if !matches!(requested_status, "" | "published" | "draft" | "scheduled") {
+        return Err((StatusCode::BAD_REQUEST, "invalid post status".to_string()));
+    }
+    let post_status = if requested_status.is_empty() { "published" } else { requested_status };
+
+    let publish_at = if post_status == "scheduled" {
+        let raw = payload.scheduled_at.as_deref().unwrap_or("").trim();
+        let parsed = NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M")
+            .or_else(|_| NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S"))
+            .map_err(|_| (StatusCode::BAD_REQUEST, "укажите корректное время публикации".to_string()))?;
+        if parsed <= Utc::now().naive_utc() {
+            return Err((StatusCode::BAD_REQUEST, "время публикации должно быть в будущем".to_string()));
+        }
+        Some(parsed)
+    } else {
+        None
+    };
 
     validate_post_photos(&payload.media_urls)
         .map_err(|message| (StatusCode::BAD_REQUEST, message.to_string()))?;
@@ -813,26 +1031,38 @@ pub async fn create_post(
         && body.is_empty()
         && media_url.is_empty()
         && payload.poll.is_none()
+        && post_status != "draft"
     {
         return Err((StatusCode::BAD_REQUEST, "post body required".to_string()));
     }
 
+    let mut moderation_content = format!("{title} {body}");
     if let Some(poll) = &payload.poll {
         crate::polls::validate_draft(poll)?;
+        moderation_content.push(' ');
+        moderation_content.push_str(&poll.question);
+        for option in &poll.options {
+            moderation_content.push(' ');
+            moderation_content.push_str(option);
+        }
     }
+    validate_post_topic_policy(&pool, &moderation_content).await?;
 
     let (author, initials) = load_author(&pool, user.user_id()).await?;
 
     let mut tx = pool.begin().await.map_err(err)?;
     let result = sqlx::query(
-        "INSERT INTO posts (user_id, category, accent, accent2, icon_key, title, body, media_url, media_type, likes, comments, time_label, author_sub)
-         VALUES (?, 'Пост', '#E8B04B', '#C0603A', 'community', ?, ?, ?, ?, 1, 0, 'только что', 'опубликовал(а) в tap')",
+        "INSERT INTO posts (user_id, category, accent, accent2, icon_key, title, body, media_url, media_type, likes, comments, time_label, author_sub, status, publish_at)
+         VALUES (?, 'Пост', '#E8B04B', '#C0603A', 'community', ?, ?, ?, ?, ?, 0, 'только что', 'опубликовал(а) в tap', ?, ?)",
     )
     .bind(user.user_id())
     .bind(&title)
     .bind(&body)
     .bind(&media_url)
     .bind(&media_type)
+    .bind(if post_status == "published" { 1 } else { 0 })
+    .bind(post_status)
+    .bind(publish_at)
     .execute(&mut *tx)
     .await
     .map_err(err)?;
@@ -861,28 +1091,30 @@ pub async fn create_post(
     };
     tx.commit().await.map_err(err)?;
 
-    // The author's first post auto-gets an upvote from its author.
-    sqlx::query(
-        "INSERT INTO votes (post_id, user_id, direction) VALUES (?, ?, 'up')
-         ON DUPLICATE KEY UPDATE direction = 'up'",
-    )
-    .bind(new_id)
-    .bind(user.user_id())
-    .execute(&pool)
-    .await
-    .map_err(err)?;
+    if post_status == "published" {
+        // The author's first post auto-gets an upvote from its author.
+        sqlx::query(
+            "INSERT INTO votes (post_id, user_id, direction) VALUES (?, ?, 'up')
+             ON DUPLICATE KEY UPDATE direction = 'up'",
+        )
+        .bind(new_id)
+        .bind(user.user_id())
+        .execute(&pool)
+        .await
+        .map_err(err)?;
 
-    // Notify everyone who follows the author about the new post.
-    sqlx::query(
-        "INSERT INTO notifications (user_id, notif_type, text, created_at)
-         SELECT follower_user_id, 'post', CONCAT(?, ' опубликовал(а) новый пост'), NOW()
-         FROM follows WHERE followee_user_id = ?",
-    )
-    .bind(&author)
-    .bind(user.user_id())
-    .execute(&pool)
-    .await
-    .map_err(err)?;
+        // Notify everyone who follows the author about the new post.
+        sqlx::query(
+            "INSERT INTO notifications (user_id, notif_type, text, created_at)
+             SELECT follower_user_id, 'post', CONCAT(?, ' опубликовал(а) новый пост'), NOW()
+             FROM follows WHERE followee_user_id = ?",
+        )
+        .bind(&author)
+        .bind(user.user_id())
+        .execute(&pool)
+        .await
+        .map_err(err)?;
+    }
 
     let now = Utc::now().naive_utc();
 
@@ -1126,6 +1358,8 @@ pub async fn create_page_post(
         return Err((StatusCode::BAD_REQUEST, "заголовок обязателен".to_string()));
     }
 
+    validate_post_topic_policy(&pool, &format!("{title} {body}")).await?;
+
     let (author, initials) = load_author(&pool, user.user_id()).await?;
 
     let result = sqlx::query(
@@ -1293,6 +1527,60 @@ pub async fn toggle_save(
     Ok(Json(json!({ "saved": saved })))
 }
 
+pub async fn toggle_hidden_post(
+    State(pool): State<MySqlPool>,
+    user: ApiUser,
+    Path(post_id): Path<i64>,
+) -> ApiResult {
+    let exists: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM hidden_posts WHERE post_id = ? AND user_id = ?",
+    )
+    .bind(post_id)
+    .bind(user.user_id())
+    .fetch_one(&pool)
+    .await
+    .map_err(err)?;
+
+    let hidden = if exists > 0 {
+        sqlx::query("DELETE FROM hidden_posts WHERE post_id = ? AND user_id = ?")
+            .bind(post_id)
+            .bind(user.user_id())
+            .execute(&pool)
+            .await
+            .map_err(err)?;
+        false
+    } else {
+        sqlx::query("INSERT INTO hidden_posts (post_id, user_id) VALUES (?, ?)")
+            .bind(post_id)
+            .bind(user.user_id())
+            .execute(&pool)
+            .await
+            .map_err(err)?;
+        true
+    };
+
+    Ok(Json(json!({ "hidden": hidden })))
+}
+
+pub async fn list_drafts(State(pool): State<MySqlPool>, user: ApiUser) -> ApiResult {
+    let rows = sqlx::query_as::<_, PostApiRow>(
+        "SELECT p.id, p.user_id, p.title, p.body, p.media_url, p.media_type, p.likes AS score,
+                CAST(p.created_at AS DATETIME) AS created_at, u.name AS author_name, u.handle AS author_handle, u.avatar_initials,
+                p.repost_of_id, p.poll_id, ou.name AS orig_author_name, ou.handle AS orig_author_handle
+         FROM posts p JOIN users u ON u.id = p.user_id
+         LEFT JOIN posts o ON o.id = p.repost_of_id
+         LEFT JOIN users ou ON ou.id = o.user_id
+         WHERE p.user_id = ? AND p.status IN ('draft', 'scheduled')
+         ORDER BY p.created_at DESC, p.id DESC",
+    )
+    .bind(user.user_id())
+    .fetch_all(&pool)
+    .await
+    .map_err(err)?;
+
+    Ok(Json(json!({ "posts": enrich_posts(&pool, user.user_id(), rows).await? })))
+}
+
 /// Toggles a repost: creates a new feed post wrapping the original (or, if the
 /// target is itself a repost, wrapping its original) and notifies the author.
 /// Reposting again removes the wrapper.
@@ -1352,6 +1640,8 @@ pub async fn repost(
 
         return Ok(Json(json!({ "reposted": false, "reposts": count, "repostId": repost_id })));
     }
+
+    validate_post_topic_policy(&pool, &format!("{title} {body}")).await?;
 
     let (my_name, my_initials, my_handle): (String, String, String) =
         sqlx::query_as("SELECT name, avatar_initials, handle FROM users WHERE id = ?")
@@ -1472,6 +1762,7 @@ pub async fn add_comment(
         .execute(&pool)
         .await
         .map_err(err)?;
+
 
     Ok(Json(json!({
         "comment": {
@@ -1700,36 +1991,39 @@ pub async fn send_message(
         return Err((StatusCode::NOT_FOUND, "conversation not found".to_string()));
     };
 
-    if owner_id != user.user_id() && peer_id != user.user_id() {
-        return Err((StatusCode::NOT_FOUND, "conversation not found".to_string()));
-    }
-
-    // Blocked users can't message each other (either direction).
-    let block_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM blocks
-         WHERE (blocker_user_id = ? AND blocked_user_id = ?)
-            OR (blocker_user_id = ? AND blocked_user_id = ?)",
+    let is_group: i64 = sqlx::query_scalar(
+        "SELECT is_group FROM conversations WHERE id = ?",
     )
-    .bind(user.user_id())
-    .bind(if owner_id == user.user_id() {
-        peer_id
-    } else {
-        owner_id
-    })
-    .bind(if owner_id == user.user_id() {
-        peer_id
-    } else {
-        owner_id
-    })
-    .bind(user.user_id())
+    .bind(conversation_id)
     .fetch_one(&pool)
     .await
     .map_err(err)?;
-    if block_count > 0 {
-        return Err((
-            StatusCode::FORBIDDEN,
-            "сообщение не отправлено: пользователь заблокирован".to_string(),
-        ));
+    let participant = if is_group == 1 {
+        is_conversation_participant(&pool, conversation_id, user.user_id()).await?
+    } else {
+        owner_id == user.user_id() || peer_id == user.user_id()
+    };
+    if !participant {
+        return Err((StatusCode::NOT_FOUND, "conversation not found".to_string()));
+    }
+
+    if is_group == 0 {
+        // Blocked users can't message each other (either direction).
+        let block_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM blocks
+             WHERE (blocker_user_id = ? AND blocked_user_id = ?)
+                OR (blocker_user_id = ? AND blocked_user_id = ?)",
+        )
+        .bind(user.user_id())
+        .bind(if owner_id == user.user_id() { peer_id } else { owner_id })
+        .bind(if owner_id == user.user_id() { peer_id } else { owner_id })
+        .bind(user.user_id())
+        .fetch_one(&pool)
+        .await
+        .map_err(err)?;
+        if block_count > 0 {
+            return Err((StatusCode::FORBIDDEN, "сообщение не отправлено: пользователь заблокирован".to_string()));
+        }
     }
 
     if let Some(poll) = &poll {
@@ -1748,7 +2042,19 @@ pub async fn send_message(
     }
 
     if !message_keys.is_empty() {
-        let expected = HashSet::from([owner_id, peer_id]);
+        let expected: HashSet<i64> = if is_group == 1 {
+            sqlx::query_scalar(
+                "SELECT user_id FROM conversation_members WHERE conversation_id = ?",
+            )
+            .bind(conversation_id)
+            .fetch_all(&pool)
+            .await
+            .map_err(err)?
+            .into_iter()
+            .collect()
+        } else {
+            HashSet::from([owner_id, peer_id])
+        };
         let supplied: HashSet<i64> = message_keys.iter().map(|key| key.user_id).collect();
         if supplied != expected
             || supplied.len() != message_keys.len()
@@ -1829,6 +2135,17 @@ pub async fn send_message(
     .bind(if i_am_owner { 1i64 } else { 0i64 })
     .bind(if i_am_owner { 1i64 } else { 0i64 })
     .bind(conversation_id)
+    .execute(&pool)
+    .await
+    .map_err(err)?;
+
+    sqlx::query(
+        "UPDATE conversation_members
+         SET unread = unread + 1
+         WHERE conversation_id = ? AND user_id != ?",
+    )
+    .bind(conversation_id)
+    .bind(user.user_id())
     .execute(&pool)
     .await
     .map_err(err)?;
@@ -1967,6 +2284,7 @@ pub async fn search(
                  LIMIT 20",
             )
             .bind(&bt)
+            .bind(user.user_id())
             .bind(user.user_id())
             .bind(&bt)
             .bind(&like)
@@ -2160,6 +2478,77 @@ pub async fn get_user_profile(
 }
 
 #[derive(Deserialize)]
+pub struct CreateGroupConversationPayload {
+    pub name: String,
+    pub user_ids: Vec<i64>,
+}
+
+pub async fn create_group_conversation(
+    State(pool): State<MySqlPool>,
+    user: ApiUser,
+    Json(payload): Json<CreateGroupConversationPayload>,
+) -> ApiResult {
+    let name = payload.name.trim();
+    if name.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "укажите название группы".to_string()));
+    }
+    if name.chars().count() > 160 {
+        return Err((StatusCode::BAD_REQUEST, "название группы слишком длинное".to_string()));
+    }
+
+    let mut member_ids = Vec::new();
+    for id in payload.user_ids {
+        if id != user.user_id() && !member_ids.contains(&id) {
+            member_ids.push(id);
+        }
+    }
+    if member_ids.len() < 2 {
+        return Err((StatusCode::BAD_REQUEST, "выберите минимум двух участников".to_string()));
+    }
+
+    for member_id in std::iter::once(user.user_id()).chain(member_ids.iter().copied()) {
+        let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = ?")
+            .bind(member_id)
+            .fetch_one(&pool)
+            .await
+            .map_err(err)?;
+        if exists == 0 {
+            return Err((StatusCode::NOT_FOUND, "участник не найден".to_string()));
+        }
+    }
+
+    let mut tx = pool.begin().await.map_err(err)?;
+    let result = sqlx::query(
+        "INSERT INTO conversations
+         (owner_user_id, peer_user_id, peer_name, avatar_initials, last_message, time_label, unread, is_group, title)
+         VALUES (?, 0, '', '', '', '', 0, 1, ?)",
+    )
+    .bind(user.user_id())
+    .bind(name)
+    .execute(&mut *tx)
+    .await
+    .map_err(err)?;
+    let conversation_id = result.last_insert_id() as i64;
+
+    for member_id in std::iter::once(user.user_id()).chain(member_ids.iter().copied()) {
+        sqlx::query(
+            "INSERT INTO conversation_members (conversation_id, user_id, role, unread)
+             VALUES (?, ?, ?, 0)",
+        )
+        .bind(conversation_id)
+        .bind(member_id)
+        .bind(if member_id == user.user_id() { "owner" } else { "member" })
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+    }
+    tx.commit().await.map_err(err)?;
+
+    let conversation = build_conversation(&pool, user.user_id(), conversation_id).await?;
+    Ok(Json(json!({ "conversation": conversation })))
+}
+
+#[derive(Deserialize)]
 pub struct StartConversationPayload {
     pub user_id: i64,
 }
@@ -2242,6 +2631,15 @@ pub async fn mark_conversation_read(
     user: ApiUser,
     Path(conversation_id): Path<i64>,
 ) -> ApiResult {
+    sqlx::query(
+        "UPDATE conversation_members SET unread = 0 WHERE conversation_id = ? AND user_id = ?",
+    )
+    .bind(conversation_id)
+    .bind(user.user_id())
+    .execute(&pool)
+    .await
+    .map_err(err)?;
+
     sqlx::query(
         "UPDATE conversations
          SET unread_owner = IF(owner_user_id = ?, 0, unread_owner),
@@ -2625,7 +3023,7 @@ pub async fn admin_reports(State(pool): State<MySqlPool>, user: ApiUser) -> ApiR
             i64,
             String,
             String,
-            NaiveDateTime,
+            i64,
             Option<i64>,
             String,
             String,
@@ -2635,7 +3033,8 @@ pub async fn admin_reports(State(pool): State<MySqlPool>, user: ApiUser) -> ApiR
     >(
         "SELECT r.id, r.reporter_user_id, reporter.name, reporter.handle,
                 reporter.avatar_initials, r.target_type, r.target_id, r.reason,
-                r.details, r.created_at, COALESCE(target_user.id, post_author.id),
+                r.details, CAST(UNIX_TIMESTAMP(r.created_at) AS SIGNED),
+                COALESCE(target_user.id, post_author.id),
                 COALESCE(target_user.name, post_author.name, ''),
                 COALESCE(target_user.handle, post_author.handle, ''),
                 p.title, p.body
@@ -2668,7 +3067,7 @@ pub async fn admin_reports(State(pool): State<MySqlPool>, user: ApiUser) -> ApiR
                     "targetId": target_id,
                     "reason": reason,
                     "details": details,
-                    "createdAt": created_at.and_utc().timestamp(),
+                    "createdAt": created_at,
                     "subjectUserId": subject_user_id,
                     "subjectName": subject_name,
                     "subjectHandle": subject_handle,
@@ -2678,6 +3077,322 @@ pub async fn admin_reports(State(pool): State<MySqlPool>, user: ApiUser) -> ApiR
             }
         ).collect::<Vec<_>>()
     })))
+}
+
+#[derive(Deserialize)]
+pub struct UpdateProhibitedTopicsPayload {
+    topics: Vec<String>,
+}
+
+pub async fn admin_get_prohibited_topics(
+    State(pool): State<MySqlPool>,
+    user: ApiUser,
+) -> ApiResult {
+    require_developer(&pool, &user).await?;
+    let topics: Vec<String> =
+        sqlx::query_scalar("SELECT phrase FROM prohibited_topics ORDER BY phrase")
+            .fetch_all(&pool)
+            .await
+            .map_err(err)?;
+    Ok(Json(json!({ "topics": topics })))
+}
+
+pub async fn admin_update_prohibited_topics(
+    State(pool): State<MySqlPool>,
+    user: ApiUser,
+    Json(payload): Json<UpdateProhibitedTopicsPayload>,
+) -> ApiResult {
+    require_developer(&pool, &user).await?;
+    if payload.topics.len() > MAX_PROHIBITED_TOPICS {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!("можно указать не больше {MAX_PROHIBITED_TOPICS} тем"),
+        ));
+    }
+
+    let mut topics = HashSet::new();
+    for topic in payload.topics {
+        let normalized = normalize_policy_text(&topic);
+        if normalized.is_empty() {
+            continue;
+        }
+        if normalized.chars().count() > MAX_PROHIBITED_TOPIC_LENGTH {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!("тема не должна быть длиннее {MAX_PROHIBITED_TOPIC_LENGTH} символов"),
+            ));
+        }
+        topics.insert(normalized);
+    }
+
+    if topics.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "добавьте хотя бы одну запрещённую тему".to_string(),
+        ));
+    }
+
+    let mut topics: Vec<String> = topics.into_iter().collect();
+    topics.sort();
+    let mut tx = pool.begin().await.map_err(err)?;
+    sqlx::query("DELETE FROM prohibited_topics")
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+    for topic in &topics {
+        sqlx::query("INSERT INTO prohibited_topics (phrase) VALUES (?)")
+            .bind(topic)
+            .execute(&mut *tx)
+            .await
+            .map_err(err)?;
+    }
+    tx.commit().await.map_err(err)?;
+
+    Ok(Json(json!({ "topics": topics })))
+}
+
+#[derive(Deserialize)]
+pub struct ModerationReasonPayload {
+    reason: String,
+}
+
+fn validate_moderation_reason(reason: &str) -> Result<String, (StatusCode, String)> {
+    let reason = reason.trim();
+    if reason.is_empty() || reason.chars().count() > 1000 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "укажите причину не длиннее 1000 символов".to_string(),
+        ));
+    }
+    Ok(reason.to_string())
+}
+
+async fn load_reporter_for_action(
+    tx: &mut Transaction<'_, MySql>,
+    report_id: i64,
+) -> Result<(i64, String, String, String), (StatusCode, String)> {
+    let reporter = sqlx::query_as(
+        "SELECT r.reporter_user_id, u.name, u.handle, u.email
+         FROM content_reports r
+         JOIN users u ON u.id = r.reporter_user_id
+         WHERE r.id = ? AND r.status = 'pending'
+         FOR UPDATE",
+    )
+    .bind(report_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(err)?;
+    reporter.ok_or_else(|| (StatusCode::NOT_FOUND, "жалоба уже обработана".to_string()))
+}
+
+async fn record_moderation_action(
+    tx: &mut Transaction<'_, MySql>,
+    moderator_id: i64,
+    target_id: i64,
+    target_name: &str,
+    target_handle: &str,
+    report_id: i64,
+    action: &str,
+    reason: &str,
+) -> Result<(), (StatusCode, String)> {
+    sqlx::query(
+        "INSERT INTO moderation_actions
+         (moderator_user_id, target_user_id, target_name, target_handle, report_id, action, reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(moderator_id)
+    .bind(target_id)
+    .bind(target_name)
+    .bind(target_handle)
+    .bind(report_id)
+    .bind(action)
+    .bind(reason)
+    .execute(&mut **tx)
+    .await
+    .map_err(err)?;
+    Ok(())
+}
+
+pub async fn admin_warn_reporter(
+    State(pool): State<MySqlPool>,
+    user: ApiUser,
+    Path(report_id): Path<i64>,
+    Json(payload): Json<ModerationReasonPayload>,
+) -> ApiResult {
+    require_developer(&pool, &user).await?;
+    let reason = validate_moderation_reason(&payload.reason)?;
+    let mut tx = pool.begin().await.map_err(err)?;
+    let (reporter_id, reporter_name, reporter_handle, reporter_email) =
+        load_reporter_for_action(&mut tx, report_id).await?;
+    if reporter_id == user.user_id() || reporter_email == DEVELOPER_EMAIL {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "нельзя отправить предупреждение этому аккаунту".to_string(),
+        ));
+    }
+
+    record_moderation_action(
+        &mut tx,
+        user.user_id(),
+        reporter_id,
+        &reporter_name,
+        &reporter_handle,
+        report_id,
+        "warning",
+        &reason,
+    )
+    .await?;
+    sqlx::query(
+        "INSERT INTO notifications (user_id, notif_type, text, created_at)
+         VALUES (?, 'warning', ?, NOW())",
+    )
+    .bind(reporter_id)
+    .bind(format!("Предупреждение за отправку некорректной жалобы: {reason}"))
+    .execute(&mut *tx)
+    .await
+    .map_err(err)?;
+    sqlx::query("UPDATE content_reports SET status = 'warned' WHERE id = ? AND status = 'pending'")
+        .bind(report_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+    tx.commit().await.map_err(err)?;
+
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn admin_delete_reporter(
+    State(pool): State<MySqlPool>,
+    user: ApiUser,
+    Path(report_id): Path<i64>,
+    Json(payload): Json<ModerationReasonPayload>,
+) -> ApiResult {
+    require_developer(&pool, &user).await?;
+    let reason = validate_moderation_reason(&payload.reason)?;
+    let mut tx = pool.begin().await.map_err(err)?;
+    let (reporter_id, reporter_name, reporter_handle, reporter_email) =
+        load_reporter_for_action(&mut tx, report_id).await?;
+    if reporter_id == user.user_id() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "нельзя удалить аккаунт разработчика".to_string(),
+        ));
+    }
+    if reporter_email == DEVELOPER_EMAIL {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "аккаунт разработчика защищён".to_string(),
+        ));
+    }
+
+    record_moderation_action(
+        &mut tx,
+        user.user_id(),
+        reporter_id,
+        &reporter_name,
+        &reporter_handle,
+        report_id,
+        "reporter_deleted",
+        &reason,
+    )
+    .await?;
+    delete_user_data(&mut tx, reporter_id).await?;
+    tx.commit().await.map_err(err)?;
+
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn delete_user_data(
+    tx: &mut Transaction<'_, MySql>,
+    target_id: i64,
+) -> Result<(), (StatusCode, String)> {
+    let owned_post_ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM posts
+         WHERE user_id = ? OR page_id IN
+               (SELECT id FROM communities WHERE owner_user_id = ?)",
+    )
+    .bind(target_id)
+    .bind(target_id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(err)?;
+
+    for post_id in &owned_post_ids {
+        sqlx::query("DELETE FROM content_reports WHERE target_type = 'post' AND target_id = ?")
+            .bind(post_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(err)?;
+        sqlx::query(
+            "DELETE FROM content_reports
+             WHERE target_type = 'post' AND target_id IN
+                   (SELECT id FROM posts WHERE repost_of_id = ?)",
+        )
+        .bind(post_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(err)?;
+        sqlx::query("DELETE FROM posts WHERE repost_of_id = ?")
+            .bind(post_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(err)?;
+    }
+
+    sqlx::query("DELETE FROM content_reports WHERE target_type = 'user' AND target_id = ?")
+        .bind(target_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(err)?;
+    sqlx::query("DELETE FROM comments WHERE user_id = ?")
+        .bind(target_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(err)?;
+    sqlx::query("DELETE FROM conversations WHERE owner_user_id = ? OR peer_user_id = ?")
+        .bind(target_id)
+        .bind(target_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(err)?;
+    sqlx::query(
+        "DELETE FROM conversations
+         WHERE id IN (SELECT conversation_id FROM messages WHERE sender_user_id = ?)",
+    )
+    .bind(target_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(err)?;
+    sqlx::query("DELETE FROM messages WHERE sender_user_id = ?")
+        .bind(target_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(err)?;
+    sqlx::query(
+        "DELETE FROM posts
+         WHERE user_id = ? OR page_id IN
+               (SELECT id FROM communities WHERE owner_user_id = ?)",
+    )
+    .bind(target_id)
+    .bind(target_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(err)?;
+    sqlx::query("DELETE FROM communities WHERE owner_user_id = ?")
+        .bind(target_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(err)?;
+
+    let deleted = sqlx::query("DELETE FROM users WHERE id = ?")
+        .bind(target_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(err)?;
+    if deleted.rows_affected() != 1 {
+        return Err((StatusCode::NOT_FOUND, "пользователь не найден".to_string()));
+    }
+    Ok(())
 }
 
 pub async fn admin_delete_user(
@@ -2709,92 +3424,7 @@ pub async fn admin_delete_user(
     }
 
     let mut tx = pool.begin().await.map_err(err)?;
-    let owned_post_ids: Vec<i64> = sqlx::query_scalar(
-        "SELECT id FROM posts
-         WHERE user_id = ? OR page_id IN
-               (SELECT id FROM communities WHERE owner_user_id = ?)",
-    )
-    .bind(target_id)
-    .bind(target_id)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(err)?;
-
-    for post_id in &owned_post_ids {
-        sqlx::query("DELETE FROM content_reports WHERE target_type = 'post' AND target_id = ?")
-            .bind(post_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(err)?;
-        sqlx::query(
-            "DELETE FROM content_reports
-             WHERE target_type = 'post' AND target_id IN
-                   (SELECT id FROM posts WHERE repost_of_id = ?)",
-        )
-        .bind(post_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(err)?;
-        sqlx::query("DELETE FROM posts WHERE repost_of_id = ?")
-            .bind(post_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(err)?;
-    }
-
-    sqlx::query("DELETE FROM content_reports WHERE target_type = 'user' AND target_id = ?")
-        .bind(target_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(err)?;
-    sqlx::query("DELETE FROM comments WHERE user_id = ?")
-        .bind(target_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(err)?;
-    sqlx::query("DELETE FROM conversations WHERE owner_user_id = ? OR peer_user_id = ?")
-        .bind(target_id)
-        .bind(target_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(err)?;
-    sqlx::query(
-        "DELETE FROM conversations
-         WHERE id IN (SELECT conversation_id FROM messages WHERE sender_user_id = ?)",
-    )
-    .bind(target_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(err)?;
-    sqlx::query("DELETE FROM messages WHERE sender_user_id = ?")
-        .bind(target_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(err)?;
-    sqlx::query(
-        "DELETE FROM posts
-         WHERE user_id = ? OR page_id IN
-               (SELECT id FROM communities WHERE owner_user_id = ?)",
-    )
-    .bind(target_id)
-    .bind(target_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(err)?;
-    sqlx::query("DELETE FROM communities WHERE owner_user_id = ?")
-        .bind(target_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(err)?;
-
-    let deleted = sqlx::query("DELETE FROM users WHERE id = ?")
-        .bind(target_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(err)?;
-    if deleted.rows_affected() != 1 {
-        return Err((StatusCode::NOT_FOUND, "пользователь не найден".to_string()));
-    }
+    delete_user_data(&mut tx, target_id).await?;
     tx.commit().await.map_err(err)?;
 
     Ok(Json(json!({ "ok": true })))
@@ -2802,7 +3432,9 @@ pub async fn admin_delete_user(
 
 #[cfg(test)]
 mod report_tests {
-    use super::valid_report_reason;
+    use super::{
+        is_prohibited_promotion, valid_report_reason, validate_moderation_reason,
+    };
 
     #[test]
     fn report_reason_must_be_one_of_the_supported_categories() {
@@ -2810,6 +3442,33 @@ mod report_tests {
         assert!(valid_report_reason("other"));
         assert!(!valid_report_reason(""));
         assert!(!valid_report_reason("anything"));
+    }
+
+    #[test]
+    fn moderation_reason_is_required_trimmed_and_limited() {
+        assert_eq!(
+            validate_moderation_reason("  Оскорбительная жалоба  ").unwrap(),
+            "Оскорбительная жалоба"
+        );
+        assert!(validate_moderation_reason("  ").is_err());
+        assert!(validate_moderation_reason(&"x".repeat(1001)).is_err());
+    }
+
+    #[test]
+    fn prohibited_topic_filter_requires_promotional_language() {
+        let topics = vec!["наркотик".to_string(), "казино".to_string()];
+        assert!(is_prohibited_promotion(
+            "ПРОДАМ наркотики! Доставка сегодня.",
+            &topics
+        ));
+        assert!(is_prohibited_promotion(
+            "Казино: бонус и промокод по ссылке",
+            &topics
+        ));
+        assert!(!is_prohibited_promotion(
+            "Документальный фильм о наркотиках и казино",
+            &topics
+        ));
     }
 }
 
@@ -2945,6 +3604,18 @@ async fn is_conversation_participant(
     conversation_id: i64,
     user_id: i64,
 ) -> Result<bool, (StatusCode, String)> {
+    let member_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM conversation_members WHERE conversation_id = ? AND user_id = ?",
+    )
+    .bind(conversation_id)
+    .bind(user_id)
+    .fetch_one(pool)
+    .await
+    .map_err(err)?;
+    if member_count > 0 {
+        return Ok(true);
+    }
+
     let row: Option<(i64, i64)> = sqlx::query_as::<_, (i64, i64)>(
         "SELECT owner_user_id, peer_user_id FROM conversations WHERE id = ?",
     )
@@ -2964,6 +3635,20 @@ async fn conversation_peer_user_id(
     conversation_id: i64,
     user_id: i64,
 ) -> Result<i64, (StatusCode, String)> {
+    let is_group: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM conversations WHERE id = ? AND is_group = 1",
+    )
+    .bind(conversation_id)
+    .fetch_one(pool)
+    .await
+    .map_err(err)?;
+    if is_group > 0 {
+        if !is_conversation_participant(pool, conversation_id, user_id).await? {
+            return Err((StatusCode::NOT_FOUND, "conversation not found".to_string()));
+        }
+        return Ok(0);
+    }
+
     let peer_id: Option<i64> = sqlx::query_scalar(
         "SELECT IF(owner_user_id = ?, peer_user_id, owner_user_id)
          FROM conversations
@@ -3073,8 +3758,8 @@ pub async fn upsert_conversation_keys(
         return Err((StatusCode::NOT_FOUND, "conversation not found".to_string()));
     }
 
-    let participants: (i64, i64) = sqlx::query_as::<_, (i64, i64)>(
-        "SELECT owner_user_id, peer_user_id FROM conversations WHERE id = ?",
+    let (owner_id, peer_id, is_group): (i64, i64, i64) = sqlx::query_as::<_, (i64, i64, i64)>(
+        "SELECT owner_user_id, peer_user_id, is_group FROM conversations WHERE id = ?",
     )
     .bind(conversation_id)
     .fetch_one(&pool)
@@ -3082,8 +3767,20 @@ pub async fn upsert_conversation_keys(
     .map_err(err)?;
 
     for w in &payload.wrapped_keys {
-        // Only wrap for the two participants of this conversation.
-        if w.user_id != participants.0 && w.user_id != participants.1 {
+        let valid_recipient = if is_group == 1 {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM conversation_members WHERE conversation_id = ? AND user_id = ?",
+            )
+            .bind(conversation_id)
+            .bind(w.user_id)
+            .fetch_one(&pool)
+            .await
+            .map_err(err)?;
+            count > 0
+        } else {
+            w.user_id == owner_id || w.user_id == peer_id
+        };
+        if !valid_recipient {
             return Err((StatusCode::BAD_REQUEST, "invalid key recipient".to_string()));
         }
         if w.wrapped_key.is_empty() || w.wrap_nonce.is_empty() || w.wrap_eph.is_empty() {

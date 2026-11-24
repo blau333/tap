@@ -27,6 +27,13 @@ const Share2 = makeIcon(
   </React.Fragment>
 );
 const Bookmark = makeIcon(<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16Z" />);
+const Filter = makeIcon(
+  <React.Fragment>
+    <path d="M4 5h16" />
+    <path d="M7 12h10" />
+    <path d="M10 19h4" />
+  </React.Fragment>
+);
 const LayoutGrid = makeIcon(
   <React.Fragment>
     <rect x="3" y="3" width="7" height="7" rx="1" />
@@ -265,14 +272,6 @@ const StoryIcon = makeIcon(
   <React.Fragment>
     <circle cx="12" cy="12" r="9" />
     <path d="M10 9l5 3-5 3V9Z" />
-  </React.Fragment>
-);
-const RefreshCw = makeIcon(
-  <React.Fragment>
-    <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
-    <path d="M21 3v5h-5" />
-    <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
-    <path d="M8 16H3v5" />
   </React.Fragment>
 );
 
@@ -563,6 +562,8 @@ const SORTS = [
   { id: "new", label: "Новые", icon: Clock },
   { id: "top", label: "Топ", icon: TrendingUp },
   { id: "rising", label: "Растущие", icon: Sparkles },
+  { id: "following", label: "Подписки", icon: Users },
+  { id: "personal", label: "Для вас", icon: Sparkles },
 ];
 
 const LANGUAGES = [
@@ -912,8 +913,10 @@ function TapApp() {
   const orbCanvasRef = useRef(null);
   const orbSearchInputRef = useRef(null);
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterRef = useRef(null);
   const [composerOpen, setComposerOpen] = useState(false);
-  const [composer, setComposer] = useState({ title: "", body: "", mediaUrl: "", mediaType: null, mediaName: "", photos: [] });
+  const [composer, setComposer] = useState({ title: "", body: "", mediaUrl: "", mediaType: null, mediaName: "", photos: [], postStatus: "published", scheduledAt: "" });
   const [composerPhotoLoading, setComposerPhotoLoading] = useState(false);
   const [composerPollOpen, setComposerPollOpen] = useState(false);
   const postPollRef = useRef(null);
@@ -1006,6 +1009,11 @@ function TapApp() {
   const typingSentAt = useRef(0);
   const [reactionPicker, setReactionPicker] = useState(null);
   const [showNewMsg, setShowNewMsg] = useState(false);
+  const [groupCreateOpen, setGroupCreateOpen] = useState(false);
+  const [groupName, setGroupName] = useState("");
+  const [groupSelected, setGroupSelected] = useState([]);
+  const [groupQuery, setGroupQuery] = useState("");
+  const [groupCreating, setGroupCreating] = useState(false);
   const [userList, setUserList] = useState([]);
   // Post currently being shared to a chat: non-null opens the picker modal.
   const [sharePostId, setSharePostId] = useState(null);
@@ -1015,6 +1023,11 @@ function TapApp() {
   const [moderationReports, setModerationReports] = useState([]);
   const [moderationLoading, setModerationLoading] = useState(false);
   const [deletingUserId, setDeletingUserId] = useState(null);
+  const [moderationReasons, setModerationReasons] = useState({});
+  const [moderationBusyReportId, setModerationBusyReportId] = useState(null);
+  const [prohibitedTopicsText, setProhibitedTopicsText] = useState("");
+  const [prohibitedTopicsLoading, setProhibitedTopicsLoading] = useState(false);
+  const [prohibitedTopicsSaving, setProhibitedTopicsSaving] = useState(false);
   // Superuser panel: system notification broadcast + post warnings.
   const [adminNotifyOpen, setAdminNotifyOpen] = useState(false);
   const [adminNotifyText, setAdminNotifyText] = useState("");
@@ -1205,8 +1218,6 @@ function TapApp() {
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState(null);
   const [uiLoaded, setUiLoaded] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState(null);
 
   const postsRef = useRef([]);
   useEffect(() => { postsRef.current = posts; }, [posts]);
@@ -1363,7 +1374,6 @@ function TapApp() {
   // page. Preserves per-post comment drafts and any locally applied actions.
   async function refreshFeed() {
     if (document.hidden) return;
-    setRefreshing(true);
     try {
       const res = await fetch("/api/bootstrap", { credentials: "same-origin" });
       if (res.status === 401) {
@@ -1383,11 +1393,8 @@ function TapApp() {
       setNotifications(data.notifications || []);
       setBlockedUsers(data.blockedUsers || []);
       if (newCount > 0) setToast(newCount === 1 ? "Новый пост в ленте" : "Новые посты в ленте");
-      setLastUpdated(new Date());
     } catch (e) {
       // Transient poll errors are silent — the next tick will retry.
-    } finally {
-      setRefreshing(false);
     }
   }
 
@@ -2005,6 +2012,22 @@ function TapApp() {
 
   useEffect(() => setVisibleCount(BATCH_SIZE), [sort, query]);
 
+  useEffect(() => {
+    if (!filterOpen) return;
+    const handleOutside = (event) => {
+      if (filterRef.current && !filterRef.current.contains(event.target)) setFilterOpen(false);
+    };
+    const handleEscape = (event) => {
+      if (event.key === "Escape") setFilterOpen(false);
+    };
+    document.addEventListener("pointerdown", handleOutside);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutside);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [filterOpen]);
+
   // Server-side search (posts + users + pages + comments) with debounce.
   useEffect(() => {
     const q = query.trim();
@@ -2216,6 +2239,11 @@ function TapApp() {
   const filtered = useMemo(() => {
     let list = posts;
     const arr = [...list];
+    if (sort === "following") arr.splice(0, arr.length, ...arr.filter((p) => p.followed));
+    if (sort === "personal") arr.sort((a, b) =>
+      (b.followed ? 100 : 0) + b.score + b.comments.length * 2 -
+      ((a.followed ? 100 : 0) + a.score + a.comments.length * 2)
+    );
     if (sort === "hot") arr.sort((a, b) => b.score + b.comments.length * 2 - (a.score + a.comments.length * 2));
     if (sort === "new") arr.sort((a, b) => b.createdAt - a.createdAt);
     if (sort === "top") arr.sort((a, b) => b.score - a.score);
@@ -2287,6 +2315,11 @@ function TapApp() {
     api(`/api/posts/${id}/save`)
       .then((r) => applyToPost(id, (x) => ({ ...x, saved: r.saved })))
       .catch(() => {});
+  }
+  function hidePost(id) {
+    setPosts((prev) => prev.filter((p) => p.id !== id));
+    setToast("Пост скрыт");
+    api(`/api/posts/${id}/hide`).catch(() => setToast("Не удалось скрыть пост"));
   }
   function toggleRepost(id) {
     const p = findPost(id);
@@ -2517,14 +2550,39 @@ function TapApp() {
       e.currentTarget.src = "/static/media/fallback.svg";
     }
   }
+  function openLatestDraft() {
+    api("/api/posts/drafts")
+      .then((result) => {
+        const draft = (result.posts || []).find((p) => p.status !== "scheduled") || (result.posts || [])[0];
+        if (!draft) { setToast("Черновиков пока нет"); return; }
+        setComposer({
+          title: draft.title || "",
+          body: draft.body || "",
+          mediaUrl: draft.media && draft.media.url ? draft.media.url : "",
+          mediaType: draft.media ? draft.media.type : null,
+          mediaName: "",
+          photos: draft.media && Array.isArray(draft.media.urls) ? draft.media.urls.map((url) => ({ url, name: "" })) : [],
+          postStatus: "draft",
+          scheduledAt: "",
+        });
+        setComposerOpen(true);
+        setToast("Черновик открыт");
+      })
+      .catch((e) => setToast(e.message || "Не удалось загрузить черновики"));
+  }
+
   function submitPost(e) {
     e.preventDefault();
     const bodyText = stripHtml(composer.body).replace(/\s+/g, " ").trim();
     const title = composer.title.trim() || (composer.mediaType === "audio" || composer.mediaType === "file" ? composer.mediaName : "");
     const poll = composerPollOpen && postPollRef.current ? postPollRef.current.value : null;
     if (composerPollOpen && !poll) { setToast("Добавьте вопрос и минимум два варианта"); return; }
-    if (!title && !bodyText && !composer.mediaUrl && !composer.photos.length && !poll) return;
-    const payload = { title, body: composer.body.trim() };
+    if (!title && !bodyText && !composer.mediaUrl && !composer.photos.length && !poll && (composer.postStatus || "published") !== "draft") return;
+    const payload = { title, body: composer.body.trim(), status: composer.postStatus || "published" };
+    if (composer.postStatus === "scheduled") {
+      if (!composer.scheduledAt) { setToast("Укажите время публикации"); return; }
+      payload.scheduled_at = composer.scheduledAt;
+    }
     if (poll) payload.poll = poll;
     if (composer.photos.length) {
       payload.media_urls = composer.photos.map((photo) => photo.url);
@@ -2534,15 +2592,17 @@ function TapApp() {
     }
     api("/api/posts", payload)
       .then((r) => {
-        setPosts((prev) => [{ ...r.post, commentDraft: "" }, ...prev]);
-        setComposer({ title: "", body: "", mediaUrl: "", mediaType: null, mediaName: "", photos: [] });
+        if ((composer.postStatus || "published") === "published") {
+          setPosts((prev) => [{ ...r.post, commentDraft: "" }, ...prev]);
+        }
+        setComposer({ title: "", body: "", mediaUrl: "", mediaType: null, mediaName: "", photos: [], postStatus: "published", scheduledAt: "" });
         setComposerPollOpen(false);
         setComposerOpen(false);
         setSort("new");
         setVisibleCount(BATCH_SIZE);
-        setToast("Posted");
+        setToast(composer.postStatus === "draft" ? "Черновик сохранён" : composer.postStatus === "scheduled" ? "Публикация запланирована" : "Posted");
       })
-      .catch(() => setToast("Не удалось опубликовать"));
+      .catch((e) => setToast(e.message || "Не удалось опубликовать"));
   }
 
   // ----------------------- Boards -----------------------
@@ -2977,6 +3037,37 @@ function TapApp() {
     }
     setShowNewMsg(true);
   }
+  function openGroupCreate() {
+    if (userList.length === 0) {
+      fetch("/api/users", { credentials: "same-origin" })
+        .then((r) => r.json())
+        .then((d) => setUserList(d.users || []))
+        .catch(() => setToast("Не удалось загрузить пользователей"));
+    }
+    setGroupName("");
+    setGroupSelected([]);
+    setGroupQuery("");
+    setGroupCreateOpen(true);
+  }
+  function toggleGroupMember(userId) {
+    setGroupSelected((prev) => prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId]);
+  }
+  function createGroupChat(e) {
+    e.preventDefault();
+    if (!groupName.trim()) { setToast("Укажите название группы"); return; }
+    if (groupSelected.length < 2) { setToast("Выберите минимум двух участников"); return; }
+    setGroupCreating(true);
+    api("/api/conversations/group", { name: groupName.trim(), user_ids: groupSelected })
+      .then((r) => {
+        setConversations((prev) => (prev.some((c) => c.id === r.conversation.id) ? prev : [r.conversation, ...prev]));
+        setGroupCreateOpen(false);
+        setShowNewMsg(false);
+        setOpenConvoId(r.conversation.id);
+        setToast("Групповой чат создан");
+      })
+      .catch((error) => setToast(error.message || "Не удалось создать групповой чат"))
+      .finally(() => setGroupCreating(false));
+  }
   function startChat(userId) {
     api("/api/conversations/start", { user_id: userId })
       .then((r) => {
@@ -3135,6 +3226,7 @@ function TapApp() {
     if (!poll) { setToast("Добавьте вопрос и минимум два варианта"); return; }
     const convo = conversations.find((c) => c.id === openConvoId);
     if (!convo || convo.blockedByMe || convo.blockedMe) { setToast("Нельзя отправить: пользователь заблокирован"); return; }
+    if (convo.isGroup) { setToast("Голосования пока доступны только в личных чатах"); return; }
     if (!e2eeReady() || !me) { setToast("Для голосований в чате требуется шифрование"); return; }
     try {
     const md = await makeMsgKey(convo.peerUserId);
@@ -3180,6 +3272,18 @@ function TapApp() {
     if (!text || openConvoId == null) return;
     const convo = conversations.find((c) => c.id === openConvoId);
     if (convo && (convo.blockedByMe || convo.blockedMe)) { setToast("Нельзя отправить: пользователь заблокирован"); return; }
+    if (convo && convo.isGroup) {
+      api(`/api/conversations/${openConvoId}/messages`, { text })
+        .then((r) => {
+          const msg = { ...r.message, text, encrypted: false };
+          setConversations((prev) => prev.map((c) => (c.id === openConvoId
+            ? { ...c, messages: [...c.messages, msg], time: "только что" }
+            : c)));
+          if (templateText === undefined) setConvoDraft(openConvoId, "");
+        })
+        .catch((error) => setToast(error.message || "Не удалось отправить сообщение"));
+      return;
+    }
     const peerId = convo ? convo.peerUserId : null;
     let msgKey = null;
     let payload;
@@ -3527,7 +3631,7 @@ function TapApp() {
         setPageComposerOpen(false);
         setToast("Опубликовано на странице");
       })
-      .catch(() => setToast("Не удалось опубликовать"));
+      .catch((e) => setToast(e.message || "Не удалось опубликовать"));
   }
   function openTab(id) {
     setTab(id);
@@ -3585,8 +3689,30 @@ function TapApp() {
       .catch((e) => setToast("Не удалось загрузить жалобы: " + (e.message || "")))
       .finally(() => setModerationLoading(false));
   }
+  function loadProhibitedTopics() {
+    if (!isDeveloper) return;
+    setProhibitedTopicsLoading(true);
+    apiMethod("GET", "/api/admin/prohibited-topics")
+      .then((result) => setProhibitedTopicsText((result.topics || []).join("\n")))
+      .catch((e) => setToast("Не удалось загрузить запрещённые темы: " + (e.message || "")))
+      .finally(() => setProhibitedTopicsLoading(false));
+  }
+  function saveProhibitedTopics() {
+    const topics = prohibitedTopicsText.split(/\r?\n/).map((topic) => topic.trim()).filter(Boolean);
+    setProhibitedTopicsSaving(true);
+    api("/api/admin/prohibited-topics", { topics })
+      .then((result) => {
+        setProhibitedTopicsText((result.topics || []).join("\n"));
+        setToast("Список запрещённых тем сохранён");
+      })
+      .catch((e) => setToast("Не удалось сохранить список: " + (e.message || "")))
+      .finally(() => setProhibitedTopicsSaving(false));
+  }
   useEffect(() => {
-    if (isDeveloper && tab === "messages") loadModerationReports();
+    if (isDeveloper && tab === "messages") {
+      loadModerationReports();
+      loadProhibitedTopics();
+    }
   }, [isDeveloper, tab]);
 
   function deleteReportedUser(report) {
@@ -3608,6 +3734,43 @@ function TapApp() {
       })
       .catch((e) => setToast("Не удалось удалить аккаунт: " + (e.message || "")))
       .finally(() => setDeletingUserId(null));
+  }
+
+  function submitReporterWarning(report) {
+    const reason = (moderationReasons[report.id] || "").trim();
+    if (!reason) { setToast("Укажите причину предупреждения"); return; }
+    if (moderationBusyReportId != null) return;
+    setModerationBusyReportId(report.id);
+    api(`/api/admin/reports/${report.id}/warn`, { reason })
+      .then(() => {
+        setModerationReports((prev) => prev.filter((item) => item.id !== report.id));
+        setModerationReasons((prev) => { const next = { ...prev }; delete next[report.id]; return next; });
+        setToast("Предупреждение отправлено автору жалобы");
+      })
+      .catch((e) => setToast("Не удалось отправить предупреждение: " + (e.message || "")))
+      .finally(() => setModerationBusyReportId(null));
+  }
+
+  function deleteReporterAccount(report) {
+    const reporterId = report.reporterId;
+    const reason = (moderationReasons[report.id] || "").trim();
+    if (!reason) { setToast("Укажите причину удаления аккаунта"); return; }
+    if (!me || reporterId === me.id || moderationBusyReportId != null) return;
+    if (!window.confirm(`Удалить аккаунт автора жалобы ${report.reporterName}? Причина будет сохранена в журнале модерации.`)) return;
+    setModerationBusyReportId(report.id);
+    apiMethod("DELETE", `/api/admin/reports/${report.id}/reporter`, { reason })
+      .then(() => {
+        setModerationReports((prev) => prev.filter((item) => item.reporterId !== reporterId));
+        setConversations((prev) => prev.filter((item) => item.peerUserId !== reporterId));
+        setUserList((prev) => prev.filter((item) => item.id !== reporterId));
+        setPosts((prev) => prev.filter((item) => item.authorId !== reporterId));
+        setSearchPosts((prev) => prev.filter((item) => item.authorId !== reporterId));
+        if (openConvo_ && openConvo_.peerUserId === reporterId) setOpenConvoId(null);
+        if (viewUserId === reporterId) closeProfile();
+        setToast("Аккаунт автора жалобы удалён");
+      })
+      .catch((e) => setToast("Не удалось удалить аккаунт автора жалобы: " + (e.message || "")))
+      .finally(() => setModerationBusyReportId(null));
   }
 
   function openVideoFeed(postId) {
@@ -3866,6 +4029,11 @@ function TapApp() {
         <Bookmark size={13} fill={p.saved ? "currentColor" : "none"} />
       </button>
     );
+    const hideBtn = (
+      <button className="t-card-save" title="Скрыть пост" aria-label="Скрыть пост" onClick={(e) => { e.stopPropagation(); hidePost(p.id); }}>
+        <X size={13} />
+      </button>
+    );
     const actions = (
       <div className="t-card-actions">
         <button className={"t-card-act up" + (p.voted === "up" ? " active" : "")} onClick={(e) => { e.stopPropagation(); vote(p.id, "up"); }}>
@@ -3909,6 +4077,7 @@ function TapApp() {
               <span className="t-card-nick" onClick={(e) => { e.stopPropagation(); openProfile(p.authorId); }}>{p.authorHandle || p.author}</span>
               {storyBtn}
               {saveBtn}
+              {hideBtn}
             </div>
             {repostBanner}
             <div className="t-card-text-body">
@@ -3967,6 +4136,7 @@ function TapApp() {
               )}
               {saveBtn}
               {storyBtn}
+              {hideBtn}
             </div>
             <div className="t-card-footer">
               {repostBanner}
@@ -4046,6 +4216,15 @@ function TapApp() {
         .t-support-open { color: var(--gold); font-size: 15px; flex-shrink: 0; }
         .t-support-card.t-support-admin { cursor: default; opacity: 0.85; }
         .t-moderation-inbox { margin: 12px 0 16px; }
+        .t-policy-settings { padding: 12px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+        .t-policy-description { margin: 6px 0 8px; color: var(--text-dim); font-size: 11px; line-height: 1.5; }
+        .t-policy-topics {
+          width: 100%; min-height: 74px; padding: 9px 10px; resize: vertical;
+          border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
+          color: var(--text); font: inherit; font-size: 11px; outline: none;
+        }
+        .t-policy-topics:focus { border-color: var(--gold); }
+        .t-policy-save { margin-top: 8px; }
         .t-moderation-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
         .t-moderation-title { margin: 0; font-size: 13px; font-weight: 700; }
         .t-moderation-report {
@@ -4055,6 +4234,12 @@ function TapApp() {
         .t-moderation-report-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
         .t-moderation-report-meta, .t-moderation-report-content { margin-top: 6px; color: var(--text-dim); font-size: 11px; overflow-wrap: anywhere; }
         .t-moderation-report-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+        .t-moderation-reason {
+          width: 100%; min-height: 58px; margin-top: 8px; padding: 9px 10px; resize: vertical;
+          border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+          color: var(--text); font: inherit; font-size: 11px; outline: none;
+        }
+        .t-moderation-reason:focus { border-color: var(--gold); }
         .t-moderation-action {
           border: 1px solid var(--border); border-radius: 999px; padding: 7px 10px;
           background: var(--surface); color: var(--text); font: inherit; font-size: 11px; cursor: pointer;
@@ -4314,8 +4499,21 @@ function TapApp() {
         .t-btn-solid { background: var(--gold); border: none; color: #17170F; font-weight: 600; padding: 7px 16px; border-radius: 999px; font-size: 13px; cursor: pointer; font-family: 'Unbounded', sans-serif; }
         .t-btn-solid:disabled { opacity: 0.4; cursor: not-allowed; }
 
-        .t-sorts { position: relative; display: flex; gap: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 4px; width: fit-content; margin-bottom: 16px; }
-        .t-sort-slider { position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 0; width: 0; border-radius: 999px; background: var(--gold); pointer-events: none; transition: transform .32s cubic-bezier(.22,1,.36,1), width .32s cubic-bezier(.22,1,.36,1); }
+        .t-filter-wrap { position: relative; width: fit-content; margin-bottom: 16px; z-index: 12; }
+        .t-filter-button { display: flex; align-items: center; gap: 7px; min-height: 36px; background: var(--surface); border: 1px solid var(--border); color: var(--text-dim); padding: 7px 12px; border-radius: 999px; font-size: 12.5px; cursor: pointer; transition: border-color .18s, color .18s, transform .18s, background .18s; font-family: 'Unbounded', sans-serif; }
+        .t-filter-button:hover, .t-filter-button.open { border-color: var(--gold); color: var(--text); }
+        .t-filter-button:active { transform: scale(.96); }
+        .t-filter-button.open svg { transform: rotate(180deg); }
+        .t-filter-button svg { transition: transform .25s cubic-bezier(.22,1,.36,1); }
+        .t-filter-popover { position: absolute; top: calc(100% + 8px); left: 0; width: 220px; display: grid; gap: 5px; padding: 7px; background: var(--card); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 18px 45px rgba(0,0,0,.38); transform-origin: top left; animation: t-filter-pop .18s cubic-bezier(.22,1,.36,1); }
+        .t-filter-option { display: flex; align-items: center; gap: 9px; width: 100%; background: transparent; border: none; color: var(--text-dim); padding: 9px 10px; border-radius: 10px; font-size: 12.5px; text-align: left; cursor: pointer; transition: background .15s, color .15s, transform .15s; font-family: 'Unbounded', sans-serif; }
+        .t-filter-option:hover { background: var(--surface); color: var(--text); }
+        .t-filter-option:active { transform: scale(.98); }
+        .t-filter-option.active { background: linear-gradient(135deg, rgba(var(--gold-rgb),.18), rgba(var(--rust-rgb),.12)); color: var(--gold); }
+        .t-filter-check { margin-left: auto; opacity: 0; color: var(--gold); }
+        .t-filter-option.active .t-filter-check { opacity: 1; }
+        @keyframes t-filter-pop { from { opacity: 0; transform: translateY(-6px) scale(.94); } to { opacity: 1; transform: translateY(0) scale(1); } }
+        @media (prefers-reduced-motion: reduce) { .t-filter-popover, .t-filter-button, .t-filter-button svg { animation: none; transition: none; } }
         .t-refresh-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
         .t-refresh-time { font-size: 11px; color: var(--text-faint); }
         .t-refresh-btn { display: flex; align-items: center; gap: 5px; background: none; border: 1px solid var(--border); color: var(--text-dim); padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 500; cursor: pointer; transition: all .15s; font-family: 'Unbounded', sans-serif; }
@@ -4462,6 +4660,21 @@ function TapApp() {
         @keyframes t-modal-in { from { transform: translateY(16px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
         .t-modal-close { position: sticky; top: 0; display: flex; justify-content: flex-end; margin-bottom: 4px; }
         .t-modal-close button { background: var(--surface); border: 1px solid var(--border); color: var(--text-dim); border-radius: 999px; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+        .t-group-modal { width: min(92vw, 420px); border-radius: 22px; overflow: hidden; align-self: center; animation: t-group-modal-in .22s cubic-bezier(.22,1,.36,1); }
+        .t-group-name, .t-group-search { width: 100%; box-sizing: border-box; background: var(--surface); border: 1px solid var(--border); color: var(--text); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; font: inherit; }
+        .t-group-name:focus, .t-group-search:focus { outline: none; border-color: var(--gold); }
+        .t-group-selected-count { color: var(--text-faint); font-size: 11.5px; margin: 2px 0 8px; }
+        .t-group-users { max-height: 330px; overflow-y: auto; display: grid; gap: 6px; margin-bottom: 12px; }
+        .t-group-user { display: flex; align-items: center; gap: 9px; width: 100%; background: transparent; border: 1px solid var(--border); color: var(--text); border-radius: 12px; padding: 8px; text-align: left; cursor: pointer; transition: border-color .15s, background .15s, transform .15s; }
+        .t-group-user:hover { border-color: var(--gold); }
+        .t-group-user:active { transform: scale(.985); }
+        .t-group-user.selected { background: rgba(var(--gold-rgb),.10); border-color: var(--gold); }
+        .t-group-user-main { display: grid; min-width: 0; }
+        .t-group-user-main strong { font-size: 12.5px; }
+        .t-group-user-main span { color: var(--text-faint); font-size: 11px; }
+        .t-group-check { margin-left: auto; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--gold); color: #17170F; font-weight: 800; }
+        @keyframes t-group-modal-in { from { opacity: 0; transform: translateY(18px) scale(.94); } to { opacity: 1; transform: translateY(0) scale(1); } }
+        @media (prefers-reduced-motion: reduce) { .t-group-modal { animation: none; } }
         .t-modal-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
         .t-follow-btn { display: flex; align-items: center; gap: 5px; margin-left: auto; background: none; border: 1px solid var(--border); color: var(--text-dim); padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer; transition: all .15s; font-family: 'Unbounded', sans-serif; }
         .t-follow-btn:hover { border-color: var(--gold); color: var(--text); }
@@ -5178,7 +5391,7 @@ function TapApp() {
                   </div>
                 )}
                 <button className="t-btn-solid" onClick={() => {
-                  setComposer({ title: "", body: query.trim(), mediaUrl: "", mediaType: null, mediaName: "", photos: [] });
+                  setComposer({ title: "", body: query.trim(), mediaUrl: "", mediaType: null, mediaName: "", photos: [], postStatus: "published", scheduledAt: "" });
                   setSearchOverlayOpen(false);
                   setComposerOpen(true);
                 }}>Создать пост «{query.trim()}»</button>
@@ -5314,7 +5527,10 @@ function TapApp() {
             <React.Fragment>
               {composerOpen && (
                 <form className="t-composer" onSubmit={submitPost}>
-                  <div className="t-composer-head">Новый пост</div>
+                  <div className="t-composer-head">
+                    <span>Новый пост</span>
+                    <button type="button" className="t-btn-ghost" onClick={openLatestDraft}>Черновики</button>
+                  </div>
                   <input
                     type="text"
                     placeholder="Заголовок (необязательно)"
@@ -5384,28 +5600,70 @@ function TapApp() {
 
                   <div className="t-composer-actions">
                     <button type="button" className="t-btn-ghost" onClick={() => { setComposerPollOpen(false); setComposerOpen(false); }}>Отмена</button>
-                    <button type="submit" className="t-btn-solid" disabled={composerPhotoLoading || (!composer.title.trim() && !stripHtml(composer.body).trim() && !composer.mediaUrl && !composer.photos.length && !composerPollOpen)}>Опубликовать</button>
+                    <select
+                      className="t-btn-ghost"
+                      value={composer.postStatus || "published"}
+                      onChange={(e) => setComposer((c) => ({ ...c, postStatus: e.target.value }))}
+                      aria-label="Режим публикации"
+                    >
+                      <option value="published">Опубликовать</option>
+                      <option value="draft">Сохранить черновик</option>
+                      <option value="scheduled">Запланировать</option>
+                    </select>
+                    {composer.postStatus === "scheduled" && (
+                      <input
+                        type="datetime-local"
+                        value={composer.scheduledAt || ""}
+                        onChange={(e) => setComposer((c) => ({ ...c, scheduledAt: e.target.value }))}
+                        aria-label="Время публикации"
+                      />
+                    )}
+                    <button
+                      type="submit"
+                      className="t-btn-solid"
+                      disabled={composerPhotoLoading || (composer.postStatus !== "draft" && !composer.title.trim() && !stripHtml(composer.body).trim() && !composer.mediaUrl && !composer.photos.length && !composerPollOpen)}
+                    >
+                      {composer.postStatus === "draft" ? "Сохранить" : composer.postStatus === "scheduled" ? "Запланировать" : "Опубликовать"}
+                    </button>
                   </div>
                 </form>
               )}
 
-              <div className="t-refresh-row">
-                <span className="t-refresh-time">{lastUpdated ? "Обновлено " + lastUpdated.toLocaleTimeString() : "Лента обновляется автоматически"}</span>
-                <button className="t-refresh-btn" onClick={refreshFeed} disabled={refreshing}>
-                  <RefreshCw size={13} />{refreshing ? "Обновление..." : "Обновить"}
+              <div className="t-filter-wrap" ref={filterRef}>
+                <button
+                  type="button"
+                  className={"t-filter-button" + (filterOpen ? " open" : "")}
+                  aria-haspopup="menu"
+                  aria-expanded={filterOpen}
+                  onClick={() => setFilterOpen((open) => !open)}
+                >
+                  <Filter size={14} />
+                  <span>{SORTS.find((s) => s.id === sort)?.label || "Фильтры"}</span>
+                  <span aria-hidden="true">⌄</span>
                 </button>
-              </div>
-
-              <div className="t-sorts" ref={sortTabsRef}>
-                <span className="t-sort-slider" style={{ width: sortMarker.width, transform: `translateX(${sortMarker.left}px)` }} />
-                {SORTS.map((s) => {
-                  const Icon = s.icon;
-                  return (
-                    <button key={s.id} ref={(el) => { sortButtonsRef.current[s.id] = el; }} className={"t-sort-btn" + (sort === s.id ? " active" : "")} onClick={() => setSort(s.id)}>
-                      <Icon size={13} />{s.label}
-                    </button>
-                  );
-                })}
+                {filterOpen && (
+                  <div className="t-filter-popover" role="menu" aria-label="Фильтры ленты">
+                    {SORTS.map((s) => {
+                      const Icon = s.icon;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          role="menuitem"
+                          className={"t-filter-option" + (sort === s.id ? " active" : "")}
+                          onClick={() => {
+                            setSort(s.id);
+                            setFilterOpen(false);
+                          }}
+                        >
+                          <Icon size={14} />
+                          <span>{s.label}</span>
+                          <span className="t-filter-check" aria-hidden="true">✓</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {pagePosts.length === 0 && <div className="t-empty">Лента пуста — напишите первый пост</div>}
@@ -5812,6 +6070,10 @@ function TapApp() {
             <div>
               <div className="t-msgs-head">
                 <div className="t-msgs-title">Сообщения</div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button type="button" className="t-msgs-new" onClick={openGroupCreate}>＋ Группа</button>
+                  <button type="button" className="t-msgs-new" onClick={openUserPicker}>{showNewMsg ? "Назад" : "＋ Чат"}</button>
+                </div>
               </div>
               {!showNewMsg && support && !isDeveloper && !isAdmin && (
                 <button type="button" className={"t-support-card" + (supportConvo() && supportConvo().unread ? " unread" : "")} onClick={openSupport}>
@@ -5834,6 +6096,29 @@ function TapApp() {
               )}
               {isDeveloper && !showNewMsg && (
                 <section className="t-moderation-inbox">
+                  <div className="t-policy-settings">
+                    <div className="t-moderation-title">Фильтр продвижения запрещённых тем</div>
+                    <p className="t-policy-description">
+                      Укажите тему или фразу в каждой строке. Публикация блокируется, если тема встречается вместе с рекламным или коммерческим выражением (например, «продам», «цена», «промокод»). Одно нейтральное упоминание темы не блокируется.
+                    </p>
+                    <textarea
+                      className="t-policy-topics"
+                      value={prohibitedTopicsText}
+                      onChange={(e) => setProhibitedTopicsText(e.target.value)}
+                      placeholder={"наркотик\nказино\nазартные игры"}
+                      maxLength={10000}
+                      aria-label="Запрещённые темы"
+                      disabled={prohibitedTopicsLoading || prohibitedTopicsSaving}
+                    />
+                    <button
+                      type="button"
+                      className="t-moderation-action t-policy-save"
+                      onClick={saveProhibitedTopics}
+                      disabled={prohibitedTopicsLoading || prohibitedTopicsSaving}
+                    >
+                      {prohibitedTopicsLoading ? "Загружаем…" : prohibitedTopicsSaving ? "Сохраняем…" : "Сохранить темы"}
+                    </button>
+                  </div>
                   <div className="t-moderation-heading">
                     <div className="t-moderation-title">Жалобы пользователей</div>
                     <button type="button" className="t-moderation-action" onClick={loadModerationReports} disabled={moderationLoading}>
@@ -5869,6 +6154,14 @@ function TapApp() {
                         </div>
                       )}
                       {report.details && <div className="t-moderation-report-content">{report.details}</div>}
+                      <textarea
+                        className="t-moderation-reason"
+                        value={moderationReasons[report.id] || ""}
+                        onChange={(e) => setModerationReasons((prev) => ({ ...prev, [report.id]: e.target.value }))}
+                        placeholder="Причина предупреждения или удаления автора жалобы"
+                        maxLength={1000}
+                        aria-label="Причина действия модератора"
+                      />
                       <div className="t-moderation-report-actions">
                         <button
                           type="button"
@@ -5880,11 +6173,27 @@ function TapApp() {
                         </button>
                         <button
                           type="button"
+                          className="t-moderation-action"
+                          disabled={!moderationReasons[report.id] || !moderationReasons[report.id].trim() || moderationBusyReportId != null || deletingUserId != null}
+                          onClick={() => submitReporterWarning(report)}
+                        >
+                          {moderationBusyReportId === report.id ? "Обрабатываем…" : "Отправить предупреждение"}
+                        </button>
+                        <button
+                          type="button"
                           className="t-moderation-action danger"
-                          disabled={!report.subjectUserId || !me || report.subjectUserId === me.id || deletingUserId != null}
+                          disabled={!me || report.reporterId === me.id || !moderationReasons[report.id] || !moderationReasons[report.id].trim() || moderationBusyReportId != null || deletingUserId != null}
+                          onClick={() => deleteReporterAccount(report)}
+                        >
+                          Заблокировать и удалить аккаунт автора жалобы
+                        </button>
+                        <button
+                          type="button"
+                          className="t-moderation-action danger"
+                          disabled={!report.subjectUserId || !me || report.subjectUserId === me.id || deletingUserId != null || moderationBusyReportId != null}
                           onClick={() => deleteReportedUser(report)}
                         >
-                          {deletingUserId === report.subjectUserId ? "Удаляем…" : "Заблокировать и удалить аккаунт"}
+                          {deletingUserId === report.subjectUserId ? "Удаляем…" : "Удалить аккаунт, на который пожаловались"}
                         </button>
                       </div>
                     </article>
@@ -6590,6 +6899,56 @@ function TapApp() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {groupCreateOpen && (
+        <div className="t-modal-backdrop" onClick={() => !groupCreating && setGroupCreateOpen(false)}>
+          <form className="t-modal t-group-modal" onClick={(e) => e.stopPropagation()} onSubmit={createGroupChat}>
+            <div className="t-modal-close"><button type="button" onClick={() => setGroupCreateOpen(false)} disabled={groupCreating}><X size={16} /></button></div>
+            <div className="t-settings-title">Новый групповой чат</div>
+            <div className="t-settings-side-note">Выберите минимум двух участников.</div>
+            <input
+              className="t-group-name"
+              value={groupName}
+              onChange={(e) => setGroupName(e.target.value)}
+              placeholder="Название группы"
+              maxLength={160}
+              disabled={groupCreating}
+            />
+            <input
+              className="t-group-search"
+              value={groupQuery}
+              onChange={(e) => setGroupQuery(e.target.value)}
+              placeholder="Поиск участников"
+              disabled={groupCreating}
+            />
+            <div className="t-group-selected-count">Выбрано: {groupSelected.length}</div>
+            <div className="t-group-users">
+              {userList
+                .filter((u) => u.id !== me?.id)
+                .filter((u) => !groupQuery.trim() || `${u.name} ${u.handle}`.toLowerCase().includes(groupQuery.trim().toLowerCase()))
+                .map((u) => (
+                  <button
+                    type="button"
+                    key={u.id}
+                    className={"t-group-user" + (groupSelected.includes(u.id) ? " selected" : "")}
+                    onClick={() => toggleGroupMember(u.id)}
+                    disabled={groupCreating}
+                  >
+                    <span className="t-convo-avatar" style={{ background: solidFor(u.name) }}>{u.avatarInitials}</span>
+                    <span className="t-group-user-main">
+                      <strong>{u.name}</strong>
+                      <span>{u.handle}</span>
+                    </span>
+                    <span className="t-group-check">{groupSelected.includes(u.id) ? "✓" : ""}</span>
+                  </button>
+                ))}
+            </div>
+            <button type="submit" className="t-btn-solid" disabled={groupCreating || groupSelected.length < 2 || !groupName.trim()}>
+              {groupCreating ? "Создаём…" : "Создать группу"}
+            </button>
+          </form>
         </div>
       )}
 

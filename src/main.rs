@@ -26,6 +26,21 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| "mysql://kolo:kolo@127.0.0.1:3306/kolo".to_string());
     let pool = db::init(&database_url).await?;
 
+    let scheduler_pool = pool.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+        loop {
+            interval.tick().await;
+            let _ = sqlx::query(
+                "UPDATE posts
+                 SET status = 'published', publish_at = NULL
+                 WHERE status = 'scheduled' AND publish_at <= NOW()",
+            )
+            .execute(&scheduler_pool)
+            .await;
+        }
+    });
+
     let app = Router::new()
         .route("/", get(handlers::register_page).post(handlers::register_submit))
         .route("/login", get(handlers::login_page).post(handlers::login_submit))
@@ -44,12 +59,23 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/polls/:id/vote", post(polls::vote))
         .route("/api/posts/:id/vote", post(api::vote))
         .route("/api/posts/:id/save", post(api::toggle_save))
+        .route("/api/posts/:id/hide", post(api::toggle_hidden_post))
+        .route("/api/posts/drafts", get(api::list_drafts))
         .route("/api/posts/:id/repost", post(api::repost))
         .route("/api/posts/:id/comments", post(api::add_comment))
         .route("/api/comments/:id/like", post(api::like_comment))
         .route("/api/posts/:id/story", post(api::add_story))
         .route("/api/reports", post(api::create_report))
         .route("/api/admin/reports", get(api::admin_reports))
+        .route(
+            "/api/admin/prohibited-topics",
+            get(api::admin_get_prohibited_topics).post(api::admin_update_prohibited_topics),
+        )
+        .route("/api/admin/reports/:id/warn", post(api::admin_warn_reporter))
+        .route(
+            "/api/admin/reports/:id/reporter",
+            delete(api::admin_delete_reporter),
+        )
         .route("/api/admin/users/:id", delete(api::admin_delete_user))
         .route("/api/boards", get(boards::list).post(boards::create))
         .route("/api/boards/:id", get(boards::get))
@@ -82,6 +108,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/profile", post(api::update_profile))
         .route("/api/interests", post(api::save_interests))
         .route("/api/conversations/start", post(api::start_conversation))
+        .route("/api/conversations/group", post(api::create_group_conversation))
         .route(
             "/api/conversations/:id/typing",
             get(api::get_conversation_typing).post(api::signal_conversation_typing),
