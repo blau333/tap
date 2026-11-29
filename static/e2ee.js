@@ -286,5 +286,15 @@
     setConvKey: function (conversationId, keyBytes) {
       return this._idbSet("conv:" + conversationId, bytesToB64(keyBytes));
     },
+
+    getBoardKey: function (boardId) {
+      return this._idbGet("bkey:" + boardId).then(function (v) {
+        return v ? b64ToBytes(v) : null;
+      });
+    },
+
+    setBoardKey: function (boardId, keyBytes) {
+      return this._idbSet("bkey:" + boardId, bytesToB64(keyBytes));
+    },
   };
 });

@@ -1,0 +1,108 @@
+a.create-post-fab,
+a.tab,
+a.choice,
+button:not(:disabled),
+input[type="button"]:not(:disabled),
+input[type="submit"]:not(:disabled),
+input[type="reset"]:not(:disabled),
+[role="button"]:not([aria-disabled="true"]) {
+  transform-origin: center;
+  transition:
+    transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
+    border-radius 0.35s ease,
+    box-shadow 0.3s ease,
+    border-color 0.3s ease,
+    background-color 0.3s ease,
+    color 0.3s ease,
+    filter 0.3s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+a.create-post-fab:hover,
+a.tab:hover,
+a.choice:hover,
+button:not(:disabled):hover,
+input[type="button"]:not(:disabled):hover,
+input[type="submit"]:not(:disabled):hover,
+input[type="reset"]:not(:disabled):hover,
+[role="button"]:not([aria-disabled="true"]):hover {
+  transform: scale(1.04);
+  border-radius: 32px 12px 32px 12px;
+  box-shadow:
+    0 0 0 3px rgba(56, 189, 248, 0.14),
+    0 8px 24px rgba(56, 189, 248, 0.22);
+  animation: button-neon-pulse 1.5s ease-in-out infinite alternate;
+}
+
+a.create-post-fab:active,
+a.tab:active,
+a.choice:active,
+button:not(:disabled):active,
+input[type="button"]:not(:disabled):active,
+input[type="submit"]:not(:disabled):active,
+input[type="reset"]:not(:disabled):active,
+[role="button"]:not([aria-disabled="true"]):active {
+  transform: scale(1.08, 1.03);
+  border-radius: 22px 6px 22px 6px;
+  transition-duration: 0.12s;
+}
+
+a.create-post-fab:focus-visible,
+a.tab:focus-visible,
+a.choice:focus-visible,
+button:focus-visible,
+input[type="button"]:focus-visible,
+input[type="submit"]:focus-visible,
+input[type="reset"]:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px dashed #38bdf8;
+  outline-offset: 4px;
+}
+
+@keyframes button-neon-pulse {
+  from {
+    box-shadow:
+      0 0 0 2px rgba(56, 189, 248, 0.12),
+      0 0 14px rgba(56, 189, 248, 0.2);
+  }
+
+  to {
+    box-shadow:
+      0 0 0 3px rgba(56, 189, 248, 0.28),
+      0 0 26px rgba(168, 85, 247, 0.32);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  input[type="button"],
+  input[type="submit"],
+  input[type="reset"],
+  [role="button"],
+  a.create-post-fab,
+  a.tab,
+  a.choice {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  a.create-post-fab:hover,
+  a.create-post-fab:active,
+  a.tab:hover,
+  a.tab:active,
+  a.choice:hover,
+  a.choice:active,
+  button:not(:disabled):hover,
+  button:not(:disabled):active,
+  input[type="button"]:not(:disabled):hover,
+  input[type="button"]:not(:disabled):active,
+  input[type="submit"]:not(:disabled):hover,
+  input[type="submit"]:not(:disabled):active,
+  input[type="reset"]:not(:disabled):hover,
+  input[type="reset"]:not(:disabled):active,
+  [role="button"]:not([aria-disabled="true"]):hover,
+  [role="button"]:not([aria-disabled="true"]):active {
+    transform: none !important;
+    border-radius: inherit !important;
+  }
+}

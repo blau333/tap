@@ -8,7 +8,7 @@ mod models;
 mod polls;
 
 use axum::http::header::{CACHE_CONTROL, HeaderValue};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use tower_http::services::ServeDir;
@@ -16,6 +16,8 @@ use tower_http::set_header::SetResponseHeaderLayer;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    dotenvy::dotenv().ok();
+
     // Default level INFO, but never log sqlx query statements: they contain
     // users' messages/posts and would leak them into the server logs.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
@@ -55,6 +57,7 @@ async fn main() -> anyhow::Result<()> {
             "/api/posts",
             post(api::create_post).layer(DefaultBodyLimit::max(18 * 1024 * 1024)),
         )
+        .route("/api/posts/:id", put(api::update_post))
         .route("/api/polls/:id", get(polls::get))
         .route("/api/polls/:id/vote", post(polls::vote))
         .route("/api/posts/:id/vote", post(api::vote))
@@ -63,6 +66,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/posts/drafts", get(api::list_drafts))
         .route("/api/posts/:id/repost", post(api::repost))
         .route("/api/posts/:id/comments", post(api::add_comment))
+        .route("/api/comments/:id", put(api::update_comment))
         .route("/api/comments/:id/like", post(api::like_comment))
         .route("/api/posts/:id/story", post(api::add_story))
         .route("/api/reports", post(api::create_report))
@@ -103,6 +107,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/blocks", get(api::list_blocks))
         .route("/api/users", get(api::list_users))
         .route("/api/search", get(api::search))
+        .route("/api/ai/chat", post(api::ai_chat))
         .route("/api/users/:id/profile", get(api::get_user_profile))
         .route("/api/users/check", get(api::check_user))
         .route("/api/profile", post(api::update_profile))

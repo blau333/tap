@@ -2,16 +2,16 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 
-$tmp = Join-Path $root ".tmp-build"
-New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-
 $babel = Join-Path $root "node_modules\.bin\babel.cmd"
 $terser = Join-Path $root "node_modules\.bin\terser.cmd"
 
-# Transpile the JSX app, then minify. Sources live in client-src/ so they are
-# never served over HTTP; only the minified bundles end up in static/.
-& $babel "client-src/tap-app.jsx" -o (Join-Path $tmp "tap-app.js") | Out-Null
-& $terser (Join-Path $tmp "tap-app.js") -c passes=2 -m -o "static/tap-app.min.js"
+# Transpile the JSX app and update both the browser-loaded development bundle
+# and the minified release bundle. Sources live in client-src/ so static output
+# is the only browser-facing copy.
+& $babel "client-src/tap-app.jsx" -o "static/tap-app.js" | Out-Null
+& $terser "static/tap-app.js" -c passes=2 -m -o "static/tap-app.min.js"
+Copy-Item "button-animation.css" "static\button-animation.css" -Force
+Copy-Item "client-src\e2ee.js" "static\e2ee.js" -Force
 & $terser "client-src/e2ee.js" -c passes=2 -m -o "static/e2ee.min.js"
 & $terser "client-src/webauthn.js" -c passes=2 -m -o "static/webauthn.min.js"
 
@@ -54,5 +54,4 @@ window.BlobImg = BlobImg;
   [System.IO.File]::WriteAllText((Join-Path $root "static\blobatar.js"), $out, $enc)
 }
 
-Remove-Item -Recurse -Force $tmp
 Write-Output "OK: static/tap-app.min.js, static/e2ee.min.js, static/webauthn.min.js, static/blobatar.js"

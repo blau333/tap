@@ -15,8 +15,15 @@ function makeIcon(pathNodes) {
 
 
 
-const ArrowBigUp = makeIcon(<path d="M12 4l7.5 10h-15L12 4Z" />);
-const ArrowBigDown = makeIcon(<path d="M12 20l7.5-10h-15L12 20Z" />);
+function makeArrowImage(src) {
+  return function ArrowImage({ size = 16, style, className = "" }) {
+    return <img className={"arrow-image " + className} src={src} alt="" width={size} height={size} style={style} />;
+  };
+}
+
+const ArrowBigUp = makeArrowImage("/static/media/arrow-up.png");
+const ArrowBigDown = makeArrowImage("/static/media/arrow-down.png");
+const ArrowRight = makeArrowImage("/static/media/arrow-right.png");
 const MessageCircle = makeIcon(<path d="M7.9 20A9 9 0 1 0 4 16.1L3 21l4.9-1Z" />);
 const Share2 = makeIcon(
   <React.Fragment>
@@ -187,12 +194,7 @@ const Pause = makeIcon(
   </React.Fragment>
 );
 const Square = makeIcon(<rect x="6" y="6" width="12" height="12" rx="2" />);
-const ArrowLeft = makeIcon(
-  <React.Fragment>
-    <path d="M19 12H5" />
-    <path d="m12 19-7-7 7-7" />
-  </React.Fragment>
-);
+const ArrowLeft = makeArrowImage("/static/media/arrow-left.png");
 const Heart = makeIcon(
   <path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7 7-7Z" />
 );
@@ -903,6 +905,143 @@ function TapApp() {
   const [searchSuggestions, setSearchSuggestions] = useState([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchDone, setSearchDone] = useState(false);
+  const [aiMode, setAiMode] = useState(false);
+  const [aiInput, setAiInput] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiActionBusyIndex, setAiActionBusyIndex] = useState(null);
+  const [aiMessages, setAiMessages] = useState([
+    { role: "assistant", content: "Привет! Могу помочь написать пост, найти идеи, сделать план или ответить на вопрос." }
+  ]);
+
+  async function sendAiMessage() {
+    const text = aiInput.trim();
+    if (!text || aiBusy) return;
+    const nextMessages = aiMessages.concat({ role: "user", content: text });
+    setAiMessages(nextMessages);
+    setAiInput("");
+    setAiBusy(true);
+    try {
+      const data = await apiMethod("POST", "/api/ai/chat", { messages: nextMessages });
+      setAiMessages((current) => current.concat({
+        role: "assistant",
+        content: data.answer,
+        action: data.action && data.action.kind !== "none" ? data.action : null
+      }));
+    } catch (e) {
+      setAiMessages((current) => current.concat({
+        role: "assistant",
+        content: e && e.message ? "Ошибка: " + e.message : "Не удалось получить ответ ассистента."
+      }));
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  function finishAiAction(index, status) {
+    setAiMessages((current) => current.map((message, messageIndex) => (
+      messageIndex === index ? { ...message, actionStatus: status } : message
+    )));
+  }
+
+  async function sendAiSupportMessage(text) {
+    if (!support || !support.id) throw new Error("Служба поддержки сейчас недоступна");
+    let convo = supportConvo();
+    if (!convo) {
+      const result = await apiMethod("POST", "/api/conversations/start", { user_id: support.id });
+      convo = result.conversation;
+      setConversations((current) => (
+        current.some((item) => item.id === convo.id) ? current : [convo, ...current]
+      ));
+    }
+    if (convo.blockedByMe || convo.blockedMe) {
+      throw new Error("Нельзя отправить сообщение: чат поддержки заблокирован");
+    }
+
+    setSearchOverlayOpen(false);
+    openConvo(convo.id);
+    const result = await sendEncryptedDirectMessage(convo.id, support.id, text);
+    const sentMessage = { ...result.message, text, encrypted: false };
+    setConversations((current) => {
+      const exists = current.some((item) => item.id === convo.id);
+      if (!exists) return [{ ...convo, messages: [sentMessage] }, ...current];
+      return current.map((item) => (
+        item.id === convo.id
+          ? { ...item, messages: [...(item.messages || []), sentMessage], time: "только что", e2ee: true }
+          : item
+      ));
+    });
+  }
+
+  async function applyAiAction(action, index) {
+    if (!action || aiActionBusyIndex != null) return;
+    setAiActionBusyIndex(index);
+    try {
+      if (action.kind === "edit_post") {
+        await apiMethod("PUT", `/api/posts/${action.postId}`, {
+          title: action.title,
+          body: action.body
+        });
+        const updatePost = (post) => post.id === action.postId
+          ? { ...post, title: action.title, body: action.body }
+          : post;
+        setPosts((current) => current.map(updatePost));
+        setSearchPosts((current) => current.map(updatePost));
+        setPageFeed((current) => current.map(updatePost));
+        setViewUser((current) => current && Array.isArray(current.posts)
+          ? { ...current, posts: current.posts.map(updatePost) }
+          : current);
+        setToast("Пост изменён");
+        finishAiAction(index, "done");
+      } else if (action.kind === "edit_comment") {
+        const result = await apiMethod("PUT", `/api/comments/${action.commentId}`, { text: action.body });
+        const updatePost = (post) => post.id === result.postId
+          ? {
+            ...post,
+            comments: (post.comments || []).map((comment) => (
+              comment.id === action.commentId ? { ...comment, text: result.text } : comment
+            ))
+          }
+          : post;
+        setPosts((current) => current.map(updatePost));
+        setSearchPosts((current) => current.map(updatePost));
+        setPageFeed((current) => current.map(updatePost));
+        setSearchComments((current) => current.map((comment) => (
+          comment.id === action.commentId ? { ...comment, text: result.text } : comment
+        )));
+        setViewUser((current) => current && Array.isArray(current.posts)
+          ? { ...current, posts: current.posts.map(updatePost) }
+          : current);
+        setToast("Комментарий изменён");
+        finishAiAction(index, "done");
+      } else if (action.kind === "update_profile") {
+        const result = await apiMethod("POST", "/api/profile", {
+          name: action.name,
+          handle: action.handle,
+          bio: me && me.bio ? me.bio : ""
+        });
+        setMe((current) => ({ ...current, ...result.me }));
+        const updateAuthor = (post) => post.isMine
+          ? { ...post, author: result.me.name, authorHandle: result.me.handle, avatarInitials: result.me.initials }
+          : post;
+        setPosts((current) => current.map(updateAuthor));
+        setSearchPosts((current) => current.map(updateAuthor));
+        setPageFeed((current) => current.map(updateAuthor));
+        setViewUser((current) => current && current.id === result.me.id
+          ? { ...current, name: result.me.name, handle: result.me.handle, initials: result.me.initials }
+          : current);
+        setToast("Имя пользователя изменено");
+        finishAiAction(index, "done");
+      } else if (action.kind === "support_message") {
+        await sendAiSupportMessage(action.text);
+        setToast("Сообщение отправлено в поддержку");
+        finishAiAction(index, "sent");
+      }
+    } catch (e) {
+      setToast((e && e.message) || "Не удалось выполнить действие");
+    } finally {
+      setAiActionBusyIndex(null);
+    }
+  }
   
   const [searchFilter, setSearchFilter] = useState("all");
   const [searchSort, setSearchSort] = useState("relevance");
@@ -1201,6 +1340,7 @@ function TapApp() {
   const [pageLoading, setPageLoading] = useState(false);
   const [pageDraft, setPageDraft] = useState({ title: "", body: "" });
   const pageEditorRef = useRef(null);
+  const pageRequestId = useRef(0);
   const [createOpen, setCreateOpen] = useState(false);
   const [pageComposerOpen, setPageComposerOpen] = useState(false);
   const [newPage, setNewPage] = useState({ name: "", desc: "" });
@@ -1215,6 +1355,8 @@ function TapApp() {
 
   const [viewUserId, setViewUserId] = useState(null);
   const [viewUser, setViewUser] = useState(null);
+  const screenHistoryStack = useRef([]);
+  const profileRequestId = useRef(0);
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState(null);
   const [uiLoaded, setUiLoaded] = useState(false);
@@ -1283,7 +1425,7 @@ function TapApp() {
         setLoading(false);
         if (savedPageId) openPage(savedPageId);
         else if (savedConvoId) openConvo(savedConvoId);
-        else if (savedUserId) openProfile(savedUserId);
+        else if (savedUserId) openProfile(savedUserId, false);
       })
       .catch((e) => {
         if (e.message === "auth") return;
@@ -2171,6 +2313,7 @@ function TapApp() {
     function onKey(e) {
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
         e.preventDefault();
+        setAiMode(false);
         setSearchOverlayOpen(true);
       }
     }
@@ -2714,11 +2857,69 @@ function TapApp() {
     }
   }
 
-  function openBoard(id) {
+  function rememberCurrentScreen() {
+    screenHistoryStack.current.push({
+      tab,
+      openPostId,
+      openConvoId,
+      openPageId,
+      pageInfo,
+      pageFeed,
+      pageLoading,
+      pageComposerOpen,
+      viewUserId,
+      viewUser,
+      videoFeed,
+      videoFeedIdx,
+      mediaViewer,
+      mediaViewerIdx,
+      story,
+      storyIdx,
+      searchOverlayOpen,
+      showNewMsg,
+      reactionPicker,
+      openBoardId,
+      activeBoard,
+      boardRender,
+    });
+  }
+  function returnToPreviousScreen() {
+    const previous = screenHistoryStack.current.pop();
+    if (!previous) return false;
+    profileRequestId.current += 1;
+    setTab(previous.tab);
+    setOpenPostId(previous.openPostId);
+    setOpenConvoId(previous.openConvoId);
+    setOpenPageId(previous.openPageId);
+    setPageInfo(previous.pageInfo);
+    setPageFeed(previous.pageFeed);
+    setPageLoading(previous.pageLoading);
+    setPageComposerOpen(previous.pageComposerOpen);
+    setViewUserId(previous.viewUserId);
+    setViewUser(previous.viewUser);
+    setVideoFeed(previous.videoFeed);
+    setVideoFeedIdx(previous.videoFeedIdx);
+    setMediaViewer(previous.mediaViewer);
+    setMediaViewerIdx(previous.mediaViewerIdx);
+    setStory(previous.story);
+    setStoryIdx(previous.storyIdx);
+    setSearchOverlayOpen(previous.searchOverlayOpen);
+    setShowNewMsg(previous.showNewMsg);
+    setReactionPicker(previous.reactionPicker);
+    setOpenBoardId(previous.openBoardId);
+    setActiveBoard(previous.activeBoard);
+    setBoardRender(previous.boardRender);
+    return true;
+  }
+
+  function openBoard(id, rememberScreen = true) {
+    if (rememberScreen) rememberCurrentScreen();
+    setTab("boards");
     setOpenBoardId(id);
     setBoardCreateOpen(false);
   }
   function closeBoard() {
+    if (returnToPreviousScreen()) return;
     setOpenBoardId(null);
     setActiveBoard(null);
     setBoardDragPost(null);
@@ -3000,17 +3201,24 @@ function TapApp() {
     const world = screenToWorld(e.clientX, e.clientY);
     openBoardPostAt(world.x, world.y);
   }
-  function openConvo(id) {
+  function openConvo(id, rememberScreen = true) {
+    if (rememberScreen) rememberCurrentScreen();
+    setTab("messages");
     setConversations((prev) => prev.map((c) => (c.id === id ? { ...c, unread: false } : c)));
     setOpenConvoId(id);
     setReactionPicker(null);
     api(`/api/conversations/${id}/read`).catch(() => {});
   }
+  function closeConvo() {
+    if (returnToPreviousScreen()) return;
+    setOpenConvoId(null);
+    setReactionPicker(null);
+  }
   function openChatFromNotif(n) {
     if (!n || n.conversationId == null) return;
-    openTab("messages");
-    setOpenConvoId(n.conversationId);
-    setReactionPicker(null);
+    rememberCurrentScreen();
+    openTab("messages", true);
+    openConvo(n.conversationId, false);
     setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, unread: false } : x)));
     api(`/api/conversations/${n.conversationId}/read`).catch(() => {});
     const convo = conversations.find((c) => c.id === n.conversationId);
@@ -3221,6 +3429,22 @@ function TapApp() {
       credentials: "same-origin",
     }).catch(() => {});
   }
+  async function sendEncryptedDirectMessage(conversationId, peerId, text) {
+    if (!e2eeReady() || !me) {
+      throw new Error("Сквозное шифрование ещё не готово — сообщение не отправлено");
+    }
+    const messageData = await makeMsgKey(peerId);
+    if (!messageData) {
+      throw new Error("Собеседник ещё не настроил шифрование — сообщение не отправлено");
+    }
+    const encrypted = await KoloE2EE.encryptMessage(messageData.msgKey, text);
+    return api(`/api/conversations/${conversationId}/messages`, {
+      encrypted: true,
+      cipher_text: encrypted.cipher,
+      nonce: encrypted.nonce,
+      message_keys: messageData.message_keys
+    });
+  }
   async function sendChatPoll() {
     const poll = chatPollRef.current && chatPollRef.current.value;
     if (!poll) { setToast("Добавьте вопрос и минимум два варианта"); return; }
@@ -3285,32 +3509,18 @@ function TapApp() {
       return;
     }
     const peerId = convo ? convo.peerUserId : null;
-    let msgKey = null;
-    let payload;
-    if (e2eeReady() && me) {
-      const md = await makeMsgKey(peerId);
-      if (md) {
-        const enc = await KoloE2EE.encryptMessage(md.msgKey, text);
-        payload = {
-          encrypted: true,
-          cipher_text: enc.cipher,
-          nonce: enc.nonce,
-          message_keys: md.message_keys,
-        };
-        msgKey = md.msgKey;
-      }
+    try {
+      const result = await sendEncryptedDirectMessage(openConvoId, peerId, text);
+      const message = { ...result.message, text, encrypted: false };
+      setConversations((prev) => prev.map((c) => (
+        c.id === openConvoId
+          ? { ...c, messages: [...c.messages, message], time: "только что", e2ee: true }
+          : c
+      )));
+      if (templateText === undefined) setConvoDraft(openConvoId, "");
+    } catch (e) {
+      setToast((e && e.message) || "Не удалось отправить сообщение");
     }
-    if (!payload || !msgKey) {
-      setToast("Собеседник ещё не настроил шифрование — сообщение не отправлено");
-      return;
-    }
-    api(`/api/conversations/${openConvoId}/messages`, payload)
-      .then((r) => {
-        const msg = { ...r.message, text, encrypted: false };
-        setConversations((prev) => prev.map((c) => (c.id === openConvoId ? { ...c, messages: [...c.messages, msg], time: "только что", e2ee: true } : c)));
-        if (templateText === undefined) setConvoDraft(openConvoId, "");
-      })
-      .catch(() => setToast("Не удалось отправить сообщение"));
   }
   function markAllNotifsRead() {
     setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
@@ -3365,7 +3575,11 @@ function TapApp() {
     setInterestsSeen(true);
     setPageFilter("all");
   }
-  function openPage(id) {
+  function openPage(id, rememberScreen = true) {
+    if (rememberScreen) rememberCurrentScreen();
+    const requestId = ++pageRequestId.current;
+    setTab("pages");
+    setSearchOverlayOpen(false);
     setOpenPageId(id);
     setPageComposerOpen(false);
     setPageLoading(true);
@@ -3378,11 +3592,13 @@ function TapApp() {
         return r.json();
       })
       .then((data) => {
+        if (requestId !== pageRequestId.current) return;
         setPageInfo(data.page);
         setPageFeed(normalizePosts(data.posts));
         setPageLoading(false);
       })
       .catch(() => {
+        if (requestId !== pageRequestId.current) return;
         setPageLoading(false);
         setOpenPageId(null);
         setPageInfo(null);
@@ -3391,30 +3607,44 @@ function TapApp() {
       });
   }
   function closePage() {
+    pageRequestId.current += 1;
+    if (returnToPreviousScreen()) return;
     setOpenPageId(null);
     setPageInfo(null);
     setPageFeed([]);
     setPageComposerOpen(false);
   }
-  function openProfile(id) {
+  function openProfile(id, rememberScreen = true) {
+    const requestId = ++profileRequestId.current;
+    if (rememberScreen) rememberCurrentScreen();
     setTab("profile");
     setViewUserId(id);
     setViewUser(null);
     setOpenPostId(null);
     setOpenConvoId(null);
+    setVideoFeed(null);
+    setMediaViewer(null);
+    setStory(null);
+    setSearchOverlayOpen(false);
     fetch(`/api/users/${id}/profile`, { credentials: "same-origin" })
       .then((r) => {
         if (r.status === 401) { window.location.href = "/login"; throw new Error("auth"); }
-        if (r.status === 404) { setViewUserId(null); throw new Error("notfound"); }
+        if (r.status === 404) {
+          if (requestId === profileRequestId.current) setViewUserId(null);
+          throw new Error("notfound");
+        }
         if (!r.ok) throw new Error("profile " + r.status);
         return r.json();
       })
-      .then((data) => setViewUser(data.user))
-      .catch((e) => { if (e.message !== "auth") setToast("Не удалось открыть профиль"); });
+      .then((data) => { if (requestId === profileRequestId.current) setViewUser(data.user); })
+      .catch((e) => { if (requestId === profileRequestId.current && e.message !== "auth") setToast("Не удалось открыть профиль"); });
   }
   function closeProfile() {
-    setViewUserId(null);
-    setViewUser(null);
+    profileRequestId.current += 1;
+    if (!returnToPreviousScreen()) {
+      setViewUserId(null);
+      setViewUser(null);
+    }
   }
   function openPeerMedia(id) {
     fetch(`/api/users/${id}/media`, { credentials: "same-origin" })
@@ -3633,7 +3863,8 @@ function TapApp() {
       })
       .catch((e) => setToast(e.message || "Не удалось опубликовать"));
   }
-  function openTab(id) {
+  function openTab(id, preserveHistory = false) {
+    if (!preserveHistory) screenHistoryStack.current = [];
     setTab(id);
     setOpenPostId(null);
     setVideoFeed(null);
@@ -4299,7 +4530,7 @@ function TapApp() {
         .t-search-recent-x { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; background: none; border: none; color: var(--text-faint); cursor: pointer; border-radius: 50%; padding: 0; flex-shrink: 0; }
         .t-search-recent-x:hover { color: #E0604E; background: var(--surface-hover); }
 
-        /* ── Orb search button ─────────────────────────────────────────── */
+        /* ── Assistant orb ─────────────────────────────────────────────── */
         .t-orb-wrap { margin-left: auto; display: flex; align-items: center; justify-content: flex-end; position: relative; }
         .t-orb-canvas {
           width: 44px; height: 44px; border-radius: 50%; display: block; pointer-events: none;
@@ -4362,6 +4593,10 @@ function TapApp() {
           color: var(--text); font: 500 15px/1.4 'Unbounded', sans-serif;
         }
         .t-search-overlay-bar input::placeholder { color: var(--text-faint); }
+        .t-search-mode-title { flex: 1; display: flex; align-items: center; gap: 9px; color: var(--text); font-size: 14px; font-weight: 700; }
+        .t-search-mode-toggle { display: flex; align-items: center; gap: 5px; flex-shrink: 0; border: 1px solid var(--border); border-radius: 999px; padding: 7px 10px; background: transparent; color: var(--text-dim); font: 600 11px 'Unbounded', sans-serif; cursor: pointer; transition: all .15s; }
+        .t-search-mode-toggle:hover { border-color: var(--gold); color: var(--text); }
+        .t-search-mode-toggle.active { background: rgba(var(--gold-rgb),.14); border-color: var(--gold); color: var(--gold); }
         .t-search-overlay-close {
           width: 28px; height: 28px; border: none; border-radius: 50%;
           background: var(--surface-hover); color: var(--text-dim); cursor: pointer;
@@ -4643,7 +4878,6 @@ function TapApp() {
         .t-media-nav:disabled { opacity: 0; cursor: default; }
         .t-media-nav::before { content: ""; position: absolute; width: 44px; height: 44px; border-radius: 50%; background: rgba(255,255,255,0.94); box-shadow: 0 4px 14px rgba(0,0,0,0.35); }
         .t-media-nav img { position: relative; z-index: 1; width: 28px; height: 28px; }
-        .t-media-nav--prev img { transform: scaleX(-1); }
         .t-media-nav--prev { left: -84px; }
         .t-media-nav--next { right: -84px; }
         .t-tab-video { margin-left: auto; }
@@ -5233,6 +5467,38 @@ function TapApp() {
         .tap-root[data-nav-pos="left"] .t-nav-grip,
         .tap-root[data-nav-pos="right"] .t-nav-grip { width: 22px; }
 
+        /* AI assistant */
+        .t-ai-overlay { width: min(580px, 100%); min-height: 220px; flex: 1; display: flex; flex-direction: column; margin: 16px 0 24px; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; box-shadow: 0 18px 50px rgba(0,0,0,0.35); overflow: hidden; }
+        .t-ai-head { height: 58px; flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--border); }
+        .t-ai-head-icon { width: 34px; height: 34px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: rgba(var(--gold-rgb),0.14); color: var(--gold); }
+        .t-ai-head-copy { min-width: 0; }
+        .t-ai-title { font-size: 13.5px; font-weight: 800; }
+        .t-ai-subtitle { margin-top: 2px; font-size: 10.5px; color: var(--text-dim); }
+        .t-ai-clear { margin-left: auto; border: 1px solid var(--border); background: transparent; color: var(--text-dim); border-radius: 999px; padding: 7px 10px; font-family: 'Unbounded', sans-serif; font-size: 10.5px; cursor: pointer; }
+        .t-ai-clear:hover { color: var(--text); border-color: var(--gold); }
+        .t-ai-messages { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 9px; }
+        .t-ai-entry { display: flex; flex-direction: column; gap: 7px; max-width: 100%; }
+        .t-ai-message { max-width: 88%; border-radius: 14px; padding: 9px 11px; font-size: 12.5px; line-height: 1.48; overflow-wrap: anywhere; white-space: pre-wrap; }
+        .t-ai-message.user { align-self: flex-end; background: var(--gold); color: #17170F; border-bottom-right-radius: 4px; }
+        .t-ai-message.assistant { align-self: flex-start; background: var(--card); border: 1px solid var(--border); color: var(--text); border-bottom-left-radius: 4px; }
+        .t-ai-message.loading { color: var(--text-dim); }
+        .t-ai-action-card { align-self: flex-start; width: min(460px, 94%); padding: 12px; border: 1px solid var(--gold); border-radius: 14px; background: var(--surface); color: var(--text); font-size: 12px; }
+        .t-ai-action-title { font-weight: 800; margin-bottom: 8px; }
+        .t-ai-action-label { color: var(--text-dim); font-size: 10px; margin: 7px 0 3px; }
+        .t-ai-action-preview { max-height: 170px; overflow: auto; padding: 8px; border-radius: 9px; background: var(--card); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+        .t-ai-action-button { margin-top: 9px; border: 0; border-radius: 10px; padding: 9px 12px; background: var(--gold); color: #17170F; font: inherit; font-weight: 700; cursor: pointer; }
+        .t-ai-action-button:disabled { opacity: .55; cursor: default; }
+        .t-ai-action-status { margin-top: 8px; color: var(--text-dim); }
+        .t-ai-form { flex-shrink: 0; display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--border); }
+        .t-ai-input { flex: 1; min-width: 0; resize: none; height: 42px; max-height: 96px; border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: 12px; padding: 11px 12px; outline: none; font-family: 'Unbounded', sans-serif; font-size: 11.5px; }
+        .t-ai-input:focus { border-color: var(--gold); }
+        .t-ai-send { width: 42px; height: 42px; flex-shrink: 0; border: none; border-radius: 12px; background: var(--gold); color: #17170F; font-size: 18px; cursor: pointer; }
+        .t-ai-send:disabled { opacity: .55; cursor: default; }
+        @media (max-width: 480px) {
+          .t-search-mode-toggle { padding: 7px 8px; }
+          .t-ai-overlay { min-height: 180px; }
+        }
+
         /* Toast notifications (bottom-right, auto-dismiss with timeline) */
         .t-toast-stack { position: fixed; right: 16px; bottom: 112px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; z-index: 80; pointer-events: none; }
         .t-toast { position: relative; max-width: 300px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 11px 14px 15px; font-size: 12.5px; line-height: 1.45; box-shadow: 0 10px 30px rgba(0,0,0,0.45); overflow: hidden; pointer-events: auto; cursor: pointer; animation: t-toast-in 0.24s cubic-bezier(0.22, 1, 0.36, 1); }
@@ -5324,8 +5590,9 @@ function TapApp() {
               <span className="t-console-btn-label">Консоль</span>
             </button>
           )}
-          <div className={"t-orb-wrap" + (islandCount > 0 && !searchOverlayOpen ? " island" : "")} onClick={() => setSearchOverlayOpen(true)} title={islandCount > 0 ? "Уведомления — Поиск (Ctrl+K)" : "Поиск (Ctrl+K)"} role="button" tabIndex={0}
-            onKeyDown={(e) => { if (e.key === "Enter") setSearchOverlayOpen(true); }}>
+          <div className={"t-orb-wrap" + (islandCount > 0 && !searchOverlayOpen ? " island" : "")} onClick={() => { setAiMode(false); setSearchOverlayOpen(true); }} title={islandCount > 0 ? "Уведомления — Поиск (Ctrl+K)" : "Поиск (Ctrl+K)"} role="button" tabIndex={0}
+            aria-label="Открыть поиск" aria-expanded={searchOverlayOpen} aria-controls="t-search-overlay"
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setAiMode(false); setSearchOverlayOpen(true); } }}>
             <canvas ref={orbCanvasRef} className="t-orb-canvas" width={88} height={88} />
             {islandCount > 0 && <span className={searchOverlayOpen ? "t-orb-badge" : "t-orb-badge island-badge"}>{islandCount}</span>}
           </div>
@@ -5333,29 +5600,152 @@ function TapApp() {
       </div>
 
       {/* ── Search overlay ────────────────────────────────────────────── */}
-      <div className={"t-search-overlay" + (searchOverlayOpen ? " open" : "")} onClick={(e) => { if (e.target === e.currentTarget) setSearchOverlayOpen(false); }}>
+      <div id="t-search-overlay" className={"t-search-overlay" + (searchOverlayOpen ? " open" : "")} onClick={(e) => { if (e.target === e.currentTarget) setSearchOverlayOpen(false); }} onKeyDown={(e) => { if (e.key === "Escape") setSearchOverlayOpen(false); }}>
         <div className="t-search-overlay-bar">
-          <Search size={16} color="var(--text-dim)" />
-          <input
-            ref={orbSearchInputRef}
-            placeholder="Поиск людей и постов"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            autoFocus={searchOverlayOpen}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                const q = query.trim();
-                if (q.length >= 2) saveRecentSearch(q);
-              } else if (e.key === "Escape") {
-                setSearchOverlayOpen(false);
-              }
-            }}
-          />
+          {aiMode ? (
+            <div className="t-search-mode-title"><Sparkles size={16} color="var(--gold)" /><span>ИИ-ассистент</span></div>
+          ) : (
+            <React.Fragment>
+              <Search size={16} color="var(--text-dim)" />
+              <input
+                ref={orbSearchInputRef}
+                placeholder="Поиск людей и постов"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                autoFocus={searchOverlayOpen}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    const q = query.trim();
+                    if (q.length >= 2) saveRecentSearch(q);
+                  } else if (e.key === "Escape") {
+                    setSearchOverlayOpen(false);
+                  }
+                }}
+              />
+            </React.Fragment>
+          )}
+          <button type="button" className={"t-search-mode-toggle" + (aiMode ? " active" : "")} onClick={() => setAiMode((mode) => !mode)} aria-label={aiMode ? "Переключиться на поиск" : "Переключиться на ИИ"} aria-pressed={aiMode}>
+            <Sparkles size={14} /><span>ИИ</span>
+          </button>
           <button className="t-search-overlay-close" onClick={() => setSearchOverlayOpen(false)} aria-label="Закрыть">
             &times;
           </button>
         </div>
-        {!query.trim() && recentSearches.length > 0 && (
+        {aiMode && (
+          <div className="t-ai-overlay">
+            <div className="t-ai-head">
+              <div className="t-ai-head-icon">✦</div>
+              <div className="t-ai-head-copy">
+                <div className="t-ai-title">ИИ-ассистент</div>
+                <div className="t-ai-subtitle">Профиль, последние посты и комментарии отправляются в Gemini</div>
+              </div>
+              <button
+                type="button"
+                className="t-ai-clear"
+                disabled={aiBusy || aiActionBusyIndex != null}
+                onClick={() => setAiMessages([{ role: "assistant", content: "Чем помочь?" }])}
+              >
+                Сбросить
+              </button>
+            </div>
+            <div className="t-ai-messages">
+              {aiMessages.map((message, index) => (
+                <div key={index} className="t-ai-entry">
+                  <div className={"t-ai-message " + message.role}>{message.content}</div>
+                  {message.action && (
+                    <div className="t-ai-action-card">
+                      <div className="t-ai-action-title">
+                        {message.action.kind === "edit_post" ? "Превью поста" :
+                          message.action.kind === "edit_comment" ? "Превью комментария" :
+                            message.action.kind === "update_profile" ? "Изменение имени пользователя" :
+                              "Сообщение в поддержку"}
+                      </div>
+                      {message.action.kind === "edit_post" && (
+                        <>
+                          <div className="t-ai-action-label">Текущий пост</div>
+                          <div className="t-ai-action-preview">
+                            <strong>{message.action.originalTitle || "Без заголовка"}</strong>
+                            {message.action.originalBody ? "\n" + message.action.originalBody : ""}
+                          </div>
+                          <div className="t-ai-action-label">После изменения</div>
+                          <div className="t-ai-action-preview">
+                            <strong>{message.action.title || "Без заголовка"}</strong>
+                            {message.action.body ? "\n" + message.action.body : ""}
+                          </div>
+                        </>
+                      )}
+                      {message.action.kind === "edit_comment" && (
+                        <>
+                          <div className="t-ai-action-label">Текущий комментарий</div>
+                          <div className="t-ai-action-preview">{message.action.originalBody}</div>
+                          <div className="t-ai-action-label">После изменения</div>
+                          <div className="t-ai-action-preview">{message.action.body}</div>
+                        </>
+                      )}
+                      {message.action.kind === "update_profile" && (
+                        <div className="t-ai-action-preview">
+                          Имя: {me && me.name} → {message.action.name}
+                          {"\n"}Ник: {me && me.handle} → {message.action.handle}
+                        </div>
+                      )}
+                      {message.action.kind === "support_message" && (
+                        <>
+                          <div className="t-ai-action-label">Текст будет отправлен в зашифрованном чате</div>
+                          <div className="t-ai-action-preview">{message.action.text}</div>
+                        </>
+                      )}
+                      {message.actionStatus ? (
+                        <div className="t-ai-action-status">
+                          {message.actionStatus === "sent" ? "Сообщение отправлено" : "Изменение применено"}
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="t-ai-action-button"
+                          disabled={aiActionBusyIndex != null || (message.action.kind === "support_message" && !support)}
+                          onClick={() => applyAiAction(message.action, index)}
+                        >
+                          {aiActionBusyIndex === index
+                            ? "Выполняем…"
+                            : message.action.kind === "support_message"
+                              ? "Отправить в поддержку"
+                              : "Применить"}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+              {aiBusy && <div className="t-ai-message assistant loading">Думаю…</div>}
+            </div>
+            <div className="t-ai-form">
+              <textarea
+                className="t-ai-input"
+                value={aiInput}
+                onChange={(e) => setAiInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    sendAiMessage();
+                  }
+                }}
+                placeholder="Напишите задачу…"
+                maxLength={4000}
+                autoFocus={searchOverlayOpen}
+              />
+              <button
+                type="button"
+                className="t-ai-send"
+                onClick={sendAiMessage}
+                disabled={aiBusy || !aiInput.trim()}
+                aria-label="Отправить"
+              >
+                ↑
+              </button>
+            </div>
+          </div>
+        )}
+        {!aiMode && !query.trim() && recentSearches.length > 0 && (
           <div style={{ width: "min(580px,100%)", marginTop: 12 }}>
             <div className="t-search-recent" style={{ position: "static", boxShadow: "none", border: "1px solid var(--border)", background: "var(--surface)" }}>
               <div className="t-search-recent-head">
@@ -5374,7 +5764,7 @@ function TapApp() {
             </div>
           </div>
         )}
-        {query.trim().length >= 2 && (
+        {!aiMode && query.trim().length >= 2 && (
           <div className="t-search-overlay-results">
             {searchLoading && <div className="t-empty" style={{ paddingTop: 40 }}>Поиск…</div>}
             {!searchLoading && searchDone && (searchUsers.length + searchPosts.length + searchPages.length + searchComments.length) === 0 && (
@@ -5426,7 +5816,7 @@ function TapApp() {
                   <div>
                     <div className="t-sr-label">Люди<span className="t-sr-count">{searchUsers.length}</span></div>
                     {searchUsers.map((u) => (
-                      <div key={u.id} className="t-srow" onClick={() => { setSearchOverlayOpen(false); setViewUserId(u.id); }}>
+                      <div key={u.id} className="t-srow" onClick={() => openProfile(u.id)}>
                         <div className="t-srow-avatar" style={{ background: solidFor(u.name || u.handle) }}>{u.avatarInitials || (u.handle ? u.handle[1] : "?")}</div>
                         <div className="t-srow-main">
                           <div className="t-srow-title">{highlight(u.name || u.username, query)}</div>
@@ -5503,7 +5893,7 @@ function TapApp() {
             )}
           </div>
         )}
-        {!query.trim() && (
+        {!aiMode && !query.trim() && (
           <div className="t-search-overlay-hint">
             Начните вводить для поиска &middot; <kbd>Esc</kbd> чтобы закрыть
           </div>
@@ -5907,7 +6297,7 @@ function TapApp() {
           {tab === "boards" && openBoardId && (
             <div className="t-board-screen">
               <div className="t-board-toolbar">
-                <button className="t-btn-ghost" onClick={closeBoard}><ArrowBigUp size={14} style={{ transform: "rotate(-90deg)" }} />Доски</button>
+                <button className="t-btn-ghost" onClick={closeBoard}><ArrowLeft size={14} />Доски</button>
                 <div className="t-board-title">{activeBoard ? (activeBoard.icon ? activeBoard.icon + " " : "") + activeBoard.name : "…"}</div>
                 <div className="t-board-toolbar-right">
                   {activeBoard && (activeBoard.role === "owner" || activeBoard.role === "can_post") && (
@@ -6072,7 +6462,9 @@ function TapApp() {
                 <div className="t-msgs-title">Сообщения</div>
                 <div style={{ display: "flex", gap: 6 }}>
                   <button type="button" className="t-msgs-new" onClick={openGroupCreate}>＋ Группа</button>
-                  <button type="button" className="t-msgs-new" onClick={openUserPicker}>{showNewMsg ? "Назад" : "＋ Чат"}</button>
+                  <button type="button" className="t-msgs-new" onClick={() => { if (showNewMsg) setShowNewMsg(false); else openUserPicker(); }}>
+                    {showNewMsg ? <><ArrowLeft size={14} />Назад</> : "＋ Чат"}
+                  </button>
                 </div>
               </div>
               {!showNewMsg && support && !isDeveloper && !isAdmin && (
@@ -6082,7 +6474,7 @@ function TapApp() {
                     <span className="t-support-name">Поддержка</span>
                     <span className="t-support-sub">{supportConvo() ? (supportConvo().unread ? "Есть новый ответ" : "Ответ службы поддержки") : "Задать вопрос службе поддержки"}</span>
                   </span>
-                  <span className="t-support-open">→</span>
+                  <span className="t-support-open"><ArrowRight size={15} /></span>
                 </button>
               )}
               {!showNewMsg && isAdmin && (
@@ -6257,7 +6649,7 @@ function TapApp() {
             <AppBoundary title="Ошибка в разделе сообщений">
             <div className="t-thread" id="t-thread">
               <div className="t-thread-head">
-                <button className="t-back-btn" onClick={() => { setOpenConvoId(null); setReactionPicker(null); }}><ArrowLeft size={16} /></button>
+                <button className="t-back-btn" onClick={closeConvo}><ArrowLeft size={16} /></button>
                 <div className="t-thread-peer-avatar" style={!openConvo_.avatarUrl ? { background: solidFor(openConvo_.name) } : undefined} onClick={() => openPeerMedia(openConvo_.peerUserId)}>{openConvo_.avatarUrl ? <img src={openConvo_.avatarUrl} alt="" onError={imgErr} /> : openConvo_.avatarInitials}
                   {presenceInfo(openConvo_.lastSeen).online && <span className="t-online-dot" />}
                 </div>
@@ -6483,7 +6875,7 @@ function TapApp() {
                         <div className="t-notif-text">{n.text}</div>
                         <div className="t-notif-time">{n.time}</div>
                       </div>
-                      {isChat && <span className="t-notif-open" title="Открыть чат">→</span>}
+                      {isChat && <span className="t-notif-open" title="Открыть чат"><ArrowRight size={16} /></span>}
                     </div>
                   );
                 })
@@ -6715,8 +7107,8 @@ function TapApp() {
                         <span className="t-nav-item-ico"><Icon size={18} /></span>
                         <span className="t-nav-item-label">{item.label}</span>
                         <div className="t-nav-item-actions">
-                          <button type="button" disabled={idx === 0} onClick={() => moveNavItem(idx, -1)} title="Вверх" aria-label="Вверх">↑</button>
-                          <button type="button" disabled={idx === navItems.length - 1} onClick={() => moveNavItem(idx, 1)} title="Вниз" aria-label="Вниз">↓</button>
+                          <button type="button" disabled={idx === 0} onClick={() => moveNavItem(idx, -1)} title="Вверх" aria-label="Вверх"><ArrowBigUp size={14} /></button>
+                          <button type="button" disabled={idx === navItems.length - 1} onClick={() => moveNavItem(idx, 1)} title="Вниз" aria-label="Вниз"><ArrowBigDown size={14} /></button>
                           <button type="button" disabled={id === "profile" || navItems.length <= 2} onClick={() => removeNavItem(id)} title="Скрыть" aria-label="Скрыть">×</button>
                         </div>
                       </div>
@@ -7468,7 +7860,7 @@ function TapApp() {
                 <div className="t-video-stage">
                   <video src={v.media.url} controls autoPlay playsInline />
                   <div className="t-video-meta">
-                    <span className="t-video-author" onClick={() => { closeVideoFeed(); openProfile(v.authorId); }}>{v.authorHandle || v.author}</span>
+                    <span className="t-video-author" onClick={() => openProfile(v.authorId)}>{v.authorHandle || v.author}</span>
                     {v.text && <span className="t-video-cap">{v.text}</span>}
                   </div>
                 </div>
@@ -7514,7 +7906,7 @@ function TapApp() {
               );
             })()}
             {mediaViewer.items.length > 1 && (
-              <button className="t-media-nav t-media-nav--prev" onClick={(e) => { e.stopPropagation(); stepMediaViewer(-1); }} disabled={mediaViewerIdx === 0} aria-label="Назад"><img src="/static/media/arrow-right.png" alt="Назад" /></button>
+              <button className="t-media-nav t-media-nav--prev" onClick={(e) => { e.stopPropagation(); stepMediaViewer(-1); }} disabled={mediaViewerIdx === 0} aria-label="Назад"><img src="/static/media/arrow-left.png" alt="Назад" /></button>
             )}
             {mediaViewer.items.length > 1 && (
               <button className="t-media-nav t-media-nav--next" onClick={(e) => { e.stopPropagation(); stepMediaViewer(1); }} disabled={mediaViewerIdx === mediaViewer.items.length - 1} aria-label="Вперёд"><img src="/static/media/arrow-right.png" alt="Вперёд" /></button>

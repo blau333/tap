@@ -16,6 +16,7 @@ WORKDIR /app
 RUN npm install --no-save @babel/cli @babel/core @babel/preset-env @babel/preset-react terser
 COPY client-src ./client-src
 COPY static ./static
+COPY button-animation.css ./static/button-animation.css
 COPY babel.config.json ./
 RUN ./node_modules/.bin/babel client-src/tap-app.jsx --out-file /tmp/tap-app.js \
  && ./node_modules/.bin/terser /tmp/tap-app.js -c passes=2 -m -o static/tap-app.js \
