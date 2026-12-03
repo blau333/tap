@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Анимированные кнопки — Тёмная и светлая темы</title>
+
+  <!-- Подключаем шрифт Inter для чистой и современной типографики -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Подключаем Tailwind CSS для адаптивной сетки и оформления интерфейса -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+    /* ==========================================================================
+       Базовые настройки и регистрация CSS-переменной для вращения градиента
+       ========================================================================== */
+    @property --angle {
+      syntax: "<angle>";
+      initial-value: 0deg;
+      inherits: false;
+    }
+
+    body {
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* Контейнер для кнопки с фиксированной минимальной высотой, чтобы соседние
+       элементы не прыгали при растягивании и увеличении кнопки */
+    .btn-stage {
+      min-height: 112px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    /* ==========================================================================
+       ВАРИАНТ 1: .btn-morph
+       Неоновый контур + растягивание + морфинг (капсула -> асимметричный лепесток)
+       ========================================================================== */
+    .btn-morph {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 14px 32px;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      border-width: 2px;
+      border-style: solid;
+      border-radius: 10px;
+      cursor: pointer;
+      user-select: none;
+      outline: none;
+      transition:
+        transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
+        border-radius 0.35s ease,
+        padding 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
+        letter-spacing 0.3s ease,
+        box-shadow 0.3s ease,
+        border-color 0.3s ease,
+        background-color 0.3s ease,
+        color 0.3s ease;
+    }
+
+    /* Наведение: увеличение, растягивание, капсула */
+    .btn-morph:hover {
+      transform: scale(1.06);
+      padding: 14px 46px;
+      letter-spacing: 1.5px;
+      border-radius: 32px;
+    }
+
+    /* Нажатие: упругое дополнительное увеличение и асимметричный «лепесток» */
+    .btn-morph:active {
+      transform: scale(1.12, 1.04);
+      border-radius: 22px 6px 22px 6px;
+      transition-duration: 0.12s;
+    }
+
+    /* Фокус с клавиатуры для доступности */
+    .btn-morph:focus-visible {
+      outline: 2px dashed #38bdf8;
+      outline-offset: 6px;
+    }
+
+    /* --- Цвета Варианта 1 для ТЁМНОЙ темы --- */
+    .theme-dark .btn-morph {
+      background-color: #111827;
+      color: #f8fafc;
+      border-color: #38bdf8;
+    }
+
+    .theme-dark .btn-morph:hover {
+      background-color: #0f172a;
+      border-color: #7dd3fc;
+      box-shadow:
+        0 0 14px rgba(56, 189, 248, 0.75),
+        0 0 32px rgba(56, 189, 248, 0.42),
+        inset 0 0 12px rgba(56, 189, 248, 0.38);
+    }
+
+    .theme-dark .btn-morph:active {
+      border-color: #e0f2fe;
+      box-shadow:
+        0 0 20px rgba(125, 211, 252, 0.95),
+        0 0 46px rgba(56, 189, 248, 0.7),
+        inset 0 0 18px rgba(125, 211, 252, 0.55);
+    }
+
+    /* --- Цвета Варианта 1 для СВЕТЛОЙ темы --- */
+    .theme-light .btn-morph {
+      background-color: #ffffff;
+      color: #0f172a;
+      border-color: #0284c7;
+    }
+
+    .theme-light .btn-morph:hover {
+      background-color: #f0f9ff;
+      color: #0369a1;
+      border-color: #0ea5e9;
+      box-shadow:
+        0 0 14px rgba(14, 165, 233, 0.45),
+        0 8px 26px rgba(14, 165, 233, 0.28),
+        inset 0 0 12px rgba(14, 165, 233, 0.22);
+    }
+
+    .theme-light .btn-morph:active {
+      background-color: #e0f2fe;
+      color: #075985;
+      border-color: #0284c7;
+      box-shadow:
+        0 0 20px rgba(2, 132, 199, 0.65),
+        0 10px 34px rgba(14, 165, 233, 0.4),
+        inset 0 0 16px rgba(2, 132, 199, 0.32);
+    }
+
+    /* ==========================================================================
+       ВАРИАНТ 2: .btn-neon-border
+       Бегущий градиентный контур + асимметричный морфинг
+       Используется isolation: isolate и внутренний слой .btn-bg, чтобы градиент
+       аккуратно светился строго по контуру без конфликтов z-index.
+       ========================================================================== */
+    .btn-neon-border {
+      position: relative;
+      isolation: isolate;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 14px 32px;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.4px;
+      border: none;
+      border-radius: 12px;
+      background: transparent;
+      cursor: pointer;
+      user-select: none;
+      outline: none;
+      transition:
+        transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
+        padding 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
+        border-radius 0.35s ease,
+        letter-spacing 0.3s ease;
+    }
+
+    /* Чёткий бегущий градиентный контур (::before) и мягкое внешнее свечение (::after) */
+    .btn-neon-border::before,
+    .btn-neon-border::after {
+      content: "";
+      position: absolute;
+      inset: -3px;
+      border-radius: inherit;
+      background: conic-gradient(
+        from var(--angle),
+        transparent 10%,
+        #38bdf8 30%,
+        #a855f7 55%,
+        #ec4899 75%,
+        #38bdf8 90%,
+        transparent 100%
+      );
+      opacity: 0;
+      transition: opacity 0.3s ease;
+      pointer-events: none;
+    }
+
+    .btn-neon-border::before {
+      z-index: -2;
+    }
+
+    .btn-neon-border::after {
+      z-index: -3;
+      filter: blur(14px);
+    }
+
+    /* Внутренняя подложка, перекрывающая центр кнопки */
+    .btn-neon-border .btn-bg {
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      z-index: -1;
+      transition:
+        background-color 0.3s ease,
+        border-color 0.3s ease,
+        box-shadow 0.3s ease;
+    }
+
+    /* Текст кнопки поверх подложки */
+    .btn-neon-border .btn-label {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Наведение: увеличение, растягивание, асимметричная форма и запуск вращения */
+    .btn-neon-border:hover {
+      transform: scale(1.07);
+      padding: 14px 46px;
+      letter-spacing: 1px;
+      border-radius: 30px 10px 30px 10px;
+    }
+
+    .btn-neon-border:hover::before,
+    .btn-neon-border:hover::after {
+      opacity: 1;
+      animation: spin-border 2.2s linear infinite;
+    }
+
+    /* Нажатие: ещё большее растягивание и полностью округлая форма */
+    .btn-neon-border:active {
+      transform: scale(1.14, 1.05);
+      border-radius: 40px;
+      transition-duration: 0.12s;
+    }
+
+    .btn-neon-border:active::after {
+      filter: blur(18px);
+    }
+
+    .btn-neon-border:focus-visible {
+      outline: 2px dashed #a855f7;
+      outline-offset: 6px;
+    }
+
+    /* --- Цвета Варианта 2 для ТЁМНОЙ темы --- */
+    .theme-dark .btn-neon-border {
+      color: #f8fafc;
+    }
+
+    .theme-dark .btn-neon-border .btn-bg {
+      background-color: #0f172a;
+      border: 1.5px solid rgba(148, 163, 184, 0.35);
+    }
+
+    .theme-dark .btn-neon-border:hover .btn-bg {
+      background-color: #0b1120;
+      border-color: transparent;
+    }
+
+    /* --- Цвета Варианта 2 для СВЕТЛОЙ темы --- */
+    .theme-light .btn-neon-border {
+      color: #0f172a;
+    }
+
+    .theme-light .btn-neon-border .btn-bg {
+      background-color: #ffffff;
+      border: 1.5px solid #cbd5e1;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+    }
+
+    .theme-light .btn-neon-border:hover .btn-bg {
+      background-color: #ffffff;
+      border-color: transparent;
+      box-shadow: none;
+    }
+
+    /* Немного мягче внешнее размытие на светлом фоне, чтобы выглядело аккуратно */
+    .theme-light .btn-neon-border::after {
+      filter: blur(12px);
+    }
+
+    .theme-light .btn-neon-border:hover::after {
+      opacity: 0.65;
+    }
+
+    .theme-light .btn-neon-border:active::after {
+      opacity: 0.85;
+    }
+
+    /* Анимация вращения угла конического градиента */
+    @keyframes spin-border {
+      to {
+        --angle: 360deg;
+      }
+    }
+
+    /* ==========================================================================
+       Уважение системной настройки уменьшения движения (Доступность)
+       ========================================================================== */
+    @media (prefers-reduced-motion: reduce) {
+      .btn-morph,
+      .btn-neon-border,
+      .btn-neon-border::before,
+      .btn-neon-border::after,
+      .btn-neon-border .btn-bg {
+        transition: none !important;
+        animation: none !important;
+      }
+
+      .btn-morph:hover,
+      .btn-morph:active,
+      .btn-neon-border:hover,
+      .btn-neon-border:active {
+        transform: none !important;
+        padding: 14px 32px !important;
+        letter-spacing: 0.5px !important;
+      }
+    }
+  </style>
+</head>
+
+<!-- ontouchstart="" обеспечивает корректное срабатывание :active на мобильных устройствах -->
+<body class="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-sky-500/30" ontouchstart="">
+
+  <!-- Верхняя шапка страницы -->
+  <header class="border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md sticky top-0 z-20">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+      <div>
+        <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">
+          Интерактивные анимации кнопок
+        </h1>
+        <p class="text-xs sm:text-sm text-slate-400">
+          Сравнение эффектов на тёмном и светлом фоне — наведите курсор и удерживайте нажатие
+        </p>
+      </div>
+      <!-- Счётчик тестовых нажатий -->
+      <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900 border border-slate-800 text-xs text-slate-300">
+        <span class="w-2 h-2 rounded-full bg-sky-400 animate-pulse"></span>
+        <span>Нажатий: <strong id="click-counter" class="text-white font-semibold">0</strong></span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Основная область: две чётко разделённые секции (Тёмная тема и Светлая тема) -->
+  <main class="grid grid-cols-1 lg:grid-cols-2 min-h-[calc(100vh-73px)]">
+
+    <!-- ======================================================================
+         СЕКЦИЯ 1: ТЁМНАЯ ТЕМА (#0b1120)
+         ====================================================================== -->
+    <section class="theme-dark bg-[#0b1120] text-slate-100 p-6 sm:p-10 lg:p-12 flex flex-col justify-center">
+      <div class="max-w-lg mx-auto w-full space-y-8">
+
+        <!-- Заголовок секции -->
+        <div class="flex items-center justify-between border-b border-slate-800/80 pb-4">
+          <div class="flex items-center gap-3">
+            <span class="w-8 h-8 rounded-lg bg-slate-800/90 border border-slate-700 flex items-center justify-center text-sky-400">
+              <!-- Иконка луны -->
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" />
+              </svg>
+            </span>
+            <div>
+              <h2 class="text-lg font-semibold text-white">Тёмная тема</h2>
+              <p class="text-xs text-slate-400 font-mono">#0b1120</p>
+            </div>
+          </div>
+          <span class="text-xs px-2.5 py-1 rounded-full bg-slate-800/80 text-slate-300 border border-slate-700/70">
+            Dark UI
+          </span>
+        </div>
+
+        <!-- Карточка Варианта 1 (Тёмная тема) -->
+        <div class="rounded-2xl bg-slate-900/60 border border-slate-800/90 p-6 shadow-lg">
+          <div class="mb-3">
+            <span class="text-xs font-semibold uppercase tracking-wider text-sky-400">Вариант 1</span>
+            <h3 class="text-base font-semibold text-white mt-0.5">
+              Неоновый контур + растягивание + морфинг
+            </h3>
+            <p class="text-xs text-slate-400 mt-1">
+              Наведите и удерживайте клик — кнопка вытянется в капсулу, а затем в асимметричный «лепесток».
+            </p>
+          </div>
+
+          <div class="btn-stage">
+            <button type="button" class="btn-morph js-demo-btn">
+              Нажми меня
+            </button>
+          </div>
+
+          <div class="mt-2 pt-3 border-t border-slate-800/70 flex flex-wrap gap-2 text-[11px] text-slate-400 font-mono">
+            <span class="px-2 py-0.5 rounded bg-slate-800/70">.btn-morph</span>
+            <span class="px-2 py-0.5 rounded bg-slate-800/70">scale(1.06 → 1.12)</span>
+            <span class="px-2 py-0.5 rounded bg-slate-800/70">neon box-shadow</span>
+          </div>
+        </div>
+
+        <!-- Карточка Варианта 2 (Тёмная тема) -->
+        <div class="rounded-2xl bg-slate-900/60 border border-slate-800/90 p-6 shadow-lg">
+          <div class="mb-3">
+            <span class="text-xs font-semibold uppercase tracking-wider text-purple-400">Вариант 2</span>
+            <h3 class="text-base font-semibold text-white mt-0.5">
+              Бегущий градиентный контур + асимметричный морфинг
+            </h3>
+            <p class="text-xs text-slate-400 mt-1">
+              Наведите и удерживайте клик — по периметру побежит градиент, а форма станет округлой.
+            </p>
+          </div>
+
+          <div class="btn-stage">
+            <button type="button" class="btn-neon-border js-demo-btn">
+              <span class="btn-bg" aria-hidden="true"></span>
+              <span class="btn-label">Подробнее</span>
+            </button>
+          </div>
+
+          <div class="mt-2 pt-3 border-t border-slate-800/70 flex flex-wrap gap-2 text-[11px] text-slate-400 font-mono">
+            <span class="px-2 py-0.5 rounded bg-slate-800/70">.btn-neon-border</span>
+            <span class="px-2 py-0.5 rounded bg-slate-800/70">@property --angle</span>
+            <span class="px-2 py-0.5 rounded bg-slate-800/70">conic-gradient</span>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         СЕКЦИЯ 2: СВЕТЛАЯ ТЕМА (#f8fafc)
+         ====================================================================== -->
+    <section class="theme-light bg-[#f8fafc] text-slate-900 p-6 sm:p-10 lg:p-12 flex flex-col justify-center border-t lg:border-t-0 lg:border-l border-slate-200">
+      <div class="max-w-lg mx-auto w-full space-y-8">
+
+        <!-- Заголовок секции -->
+        <div class="flex items-center justify-between border-b border-slate-200 pb-4">
+          <div class="flex items-center gap-3">
+            <span class="w-8 h-8 rounded-lg bg-white border border-slate-200 shadow-sm flex items-center justify-center text-amber-500">
+              <!-- Иконка солнца -->
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m8.66-10h-1M4.34 12h-1m15.07 6.07l-.7-.7M6.34 6.34l-.7-.7m12.73 0l-.7.7M6.34 17.66l-.7.7M12 8a4 4 0 100 8 4 4 0 000-8z" />
+              </svg>
+            </span>
+            <div>
+              <h2 class="text-lg font-semibold text-slate-900">Светлая тема</h2>
+              <p class="text-xs text-slate-500 font-mono">#f8fafc</p>
+            </div>
+          </div>
+          <span class="text-xs px-2.5 py-1 rounded-full bg-white text-slate-600 border border-slate-200 shadow-sm">
+            Light UI
+          </span>
+        </div>
+
+        <!-- Карточка Варианта 1 (Светлая тема) -->
+        <div class="rounded-2xl bg-white border border-slate-200/90 p-6 shadow-sm">
+          <div class="mb-3">
+            <span class="text-xs font-semibold uppercase tracking-wider text-sky-600">Вариант 1</span>
+            <h3 class="text-base font-semibold text-slate-900 mt-0.5">
+              Неоновый контур + растягивание + морфинг
+            </h3>
+            <p class="text-xs text-slate-500 mt-1">
+              Наведите и удерживайте клик — кнопка вытянется в капсулу, а затем в асимметричный «лепесток».
+            </p>
+          </div>
+
+          <div class="btn-stage">
+            <button type="button" class="btn-morph js-demo-btn">
+              Нажми меня
+            </button>
+          </div>
+
+          <div class="mt-2 pt-3 border-t border-slate-100 flex flex-wrap gap-2 text-[11px] text-slate-500 font-mono">
+            <span class="px-2 py-0.5 rounded bg-slate-100">.btn-morph</span>
+            <span class="px-2 py-0.5 rounded bg-slate-100">scale(1.06 → 1.12)</span>
+            <span class="px-2 py-0.5 rounded bg-slate-100">neon box-shadow</span>
+          </div>
+        </div>
+
+        <!-- Карточка Варианта 2 (Светлая тема) -->
+        <div class="rounded-2xl bg-white border border-slate-200/90 p-6 shadow-sm">
+          <div class="mb-3">
+            <span class="text-xs font-semibold uppercase tracking-wider text-purple-600">Вариант 2</span>
+            <h3 class="text-base font-semibold text-slate-900 mt-0.5">
+              Бегущий градиентный контур + асимметричный морфинг
+            </h3>
+            <p class="text-xs text-slate-500 mt-1">
+              Наведите и удерживайте клик — по периметру побежит градиент, а форма станет округлой.
+            </p>
+          </div>
+
+          <div class="btn-stage">
+            <button type="button" class="btn-neon-border js-demo-btn">
+              <span class="btn-bg" aria-hidden="true"></span>
+              <span class="btn-label">Подробнее</span>
+            </button>
+          </div>
+
+          <div class="mt-2 pt-3 border-t border-slate-100 flex flex-wrap gap-2 text-[11px] text-slate-500 font-mono">
+            <span class="px-2 py-0.5 rounded bg-slate-100">.btn-neon-border</span>
+            <span class="px-2 py-0.5 rounded bg-slate-100">@property --angle</span>
+            <span class="px-2 py-0.5 rounded bg-slate-100">conic-gradient</span>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Минимальный JS для подсчёта тестовых нажатий -->
+  <script>
+    (function () {
+      try {
+        const counterEl = document.getElementById("click-counter");
+        const buttons = document.querySelectorAll(".js-demo-btn");
+        let count = 0;
+
+        buttons.forEach((btn) => {
+          btn.addEventListener("click", () => {
+            count += 1;
+            if (counterEl) {
+              counterEl.textContent = String(count);
+            }
+          });
+        });
+      } catch (err) {
+        console.error("Ошибка инициализации счётчика нажатий:", err);
+      }
+    })();
+  </script>
+</body>
+</html>

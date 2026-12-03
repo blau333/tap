@@ -38,17 +38,46 @@ pub fn config_from_env() -> Option<SmtpConfig> {
     })
 }
 
+fn verification_email_content(language: &str, url: &str) -> (&'static str, String) {
+    match language {
+        "de" => (
+            "tap — Registrierungsbestätigung",
+            format!(
+                "Hallo!\n\nDu hast dich bei tap registriert. Um deine E-Mail-Adresse zu bestätigen, \
+                 rufe folgenden Link auf:\n\n{url}\n\nFalls du dich nicht bei tap registriert hast, \
+                 ignoriere diese E-Mail einfach.\n\n— tap"
+            ),
+        ),
+        "en" => (
+            "tap — registration confirmation",
+            format!(
+                "Hello!\n\nYou registered with tap. To confirm your email address, follow this link:\n\n\
+                 {url}\n\nIf you did not register with tap, simply ignore this email.\n\n— tap"
+            ),
+        ),
+        _ => (
+            "tap — подтверждение регистрации",
+            format!(
+                "Здравствуйте!\n\nВы зарегистрировались в tap. Чтобы подтвердить адрес электронной почты, \
+                 перейдите по ссылке:\n\n{url}\n\nЕсли вы не регистрировались, просто проигнорируйте это письмо.\n\n— tap"
+            ),
+        ),
+    }
+}
+
 /// Sends the registration confirmation email with the verification link.
-pub async fn send_verification(email: &str, url: &str, config: &SmtpConfig) -> anyhow::Result<()> {
-    let body = format!(
-        "Здравствуйте!\n\nВы зарегистрировались в tap. Чтобы подтвердить адрес электронной почты, \
-         перейдите по ссылке:\n\n{url}\n\nЕсли вы не регистрировались, просто проигнорируйте это письмо.\n\n— tap"
-    );
+pub async fn send_verification(
+    email: &str,
+    url: &str,
+    config: &SmtpConfig,
+    language: &str,
+) -> anyhow::Result<()> {
+    let (subject, body) = verification_email_content(language, url);
 
     let message = Message::builder()
         .from(config.from.parse::<Mailbox>()?)
         .to(email.parse::<Mailbox>()?)
-        .subject("tap — подтверждение регистрации")
+        .subject(subject)
         .header(ContentType::TEXT_PLAIN)
         .body(body)?;
 
@@ -74,5 +103,28 @@ pub async fn send_verification(email: &str, url: &str, config: &SmtpConfig) -> a
         }
         Ok(Err(err)) => Err(anyhow::anyhow!("SMTP: {err}")),
         Err(_) => Err(anyhow::anyhow!("таймаут отправки письма на {email}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::verification_email_content;
+
+    #[test]
+    fn verification_email_is_german_when_german_is_selected() {
+        let url = "https://example.test/verify?token=abc";
+        let (subject, body) = verification_email_content("de", url);
+
+        assert_eq!(subject, "tap — Registrierungsbestätigung");
+        assert!(body.contains("Du hast dich bei tap registriert."));
+        assert!(body.contains(url));
+    }
+
+    #[test]
+    fn verification_email_defaults_to_russian_for_unknown_languages() {
+        let (subject, body) = verification_email_content("unknown", "https://example.test");
+
+        assert_eq!(subject, "tap — подтверждение регистрации");
+        assert!(body.contains("Здравствуйте!"));
     }
 }

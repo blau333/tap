@@ -70,13 +70,6 @@ const Share2 = makeIcon(/*#__PURE__*/React.createElement(React.Fragment, null, /
 const Bookmark = makeIcon(/*#__PURE__*/React.createElement("path", {
   d: "m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16Z"
 }));
-const Filter = makeIcon(/*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("path", {
-  d: "M4 5h16"
-}), /*#__PURE__*/React.createElement("path", {
-  d: "M7 12h10"
-}), /*#__PURE__*/React.createElement("path", {
-  d: "M10 19h4"
-})));
 const LayoutGrid = makeIcon(/*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("rect", {
   x: "3",
   y: "3",
@@ -182,6 +175,13 @@ const Search = makeIcon(/*#__PURE__*/React.createElement(React.Fragment, null, /
 }), /*#__PURE__*/React.createElement("path", {
   d: "m21 21-4.3-4.3"
 })));
+const Eye = makeIcon(/*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("path", {
+  d: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"
+}), /*#__PURE__*/React.createElement("circle", {
+  cx: "12",
+  cy: "12",
+  r: "3"
+})));
 const Plus = makeIcon(/*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("path", {
   d: "M5 12h14"
 }), /*#__PURE__*/React.createElement("path", {
@@ -192,20 +192,12 @@ const X = makeIcon(/*#__PURE__*/React.createElement(React.Fragment, null, /*#__P
 }), /*#__PURE__*/React.createElement("path", {
   d: "m6 6 12 12"
 })));
-const Flame = makeIcon(/*#__PURE__*/React.createElement("path", {
-  d: "M12 2c1 3 4 5.5 4 9a4 4 0 0 1-8 0c0-1.5.5-2.5 1.5-3.5C10.5 8.5 11 7 12 2Z"
-}));
 const Clock = makeIcon(/*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("circle", {
   cx: "12",
   cy: "12",
   r: "10"
 }), /*#__PURE__*/React.createElement("path", {
   d: "M12 6v6l4 2"
-})));
-const TrendingUp = makeIcon(/*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("path", {
-  d: "m22 7-8.5 8.5-5-5L2 17"
-}), /*#__PURE__*/React.createElement("path", {
-  d: "M16 7h6v6"
 })));
 const Sparkles = makeIcon(/*#__PURE__*/React.createElement("path", {
   d: "M12 3l1.9 5.8 5.8 1.9-5.8 1.9L12 18.4l-1.9-5.8-5.8-1.9 5.8-1.9L12 3Z"
@@ -473,6 +465,18 @@ function stripHtml(v) {
     return String(v || "");
   }
 }
+function postPlainText(v) {
+  const withBreaks = String(v || "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(?:p|div|li|blockquote|h[1-6]|pre|ul|ol|table|tr)>/gi, "\n");
+  try {
+    const d = new DOMParser().parseFromString(withBreaks, "text/html");
+    return d.body.textContent || "";
+  } catch (e) {
+    return withBreaks.replace(/<[^>]*>/g, "");
+  }
+}
+function countNonEmptyPostLines(v) {
+  return postPlainText(v).split(/\r?\n/).filter(line => line.trim()).length;
+}
 function truncText(v, max) {
   const s = String(v || "");
   return s.length > max ? s.slice(0, max - 1) + "…" : s;
@@ -660,6 +664,85 @@ const INTERESTS = [{
   id: "Мода",
   icon: "👗"
 }];
+const TOPIC_TERMS = {
+  Спорт: ["спорт", "футбол", "баскетбол", "трениров", "бег", "матч"],
+  Технологии: ["технолог", "программирован", "компьютер", "смартфон", "код", "искусственный интеллект", "ai"],
+  Искусство: ["искусств", "рисован", "картина", "худож", "дизайн", "выставк"],
+  Путешествия: ["путешеств", "поездк", "отпуск", "туризм", "отел", "экскурс"],
+  Музыка: ["музык", "песн", "концерт", "альбом", "музыкант", "плейлист"],
+  Еда: ["еда", "рецепт", "кухн", "готов", "блюд", "ресторан", "кафе"],
+  Игры: ["игр", "гейм", "playstation", "xbox", "steam"],
+  Кино: ["кино", "фильм", "сериал", "актер", "актёр", "режиссер", "режиссёр"],
+  Наука: ["наук", "исследован", "космос", "физик", "биолог", "хими", "эксперимент"],
+  Мода: ["мода", "модн", "стил", "одежд", "обув", "макияж", "коллекци"]
+};
+function getPostTopics(post) {
+  const text = (safeStr(post.title) + " " + safeStr(post.body)).replace(/<[^>]*>/g, " ").toLowerCase();
+  const words = text.match(/[a-zа-яё0-9]+/gi) || [];
+  const topics = Object.entries(TOPIC_TERMS).filter(([topic, terms]) => [topic.toLowerCase(), ...terms].some(term => term.includes(" ") ? text.includes(term) : words.some(word => word.startsWith(term)))).map(([topic]) => topic);
+  return topics.length ? topics : ["Общее"];
+}
+function decayTopicViewRecords(records, now) {
+  const scores = {};
+  for (const [topic, record] of Object.entries(records)) {
+    const score = Number(record && record.score);
+    const updatedAt = Number(record && record.updatedAt);
+    if (!Number.isFinite(score) || !Number.isFinite(updatedAt) || score <= 0) continue;
+    scores[topic] = score * Math.exp(-Math.max(0, now - updatedAt) / (30 * 24 * 60 * 60 * 1000));
+  }
+  return scores;
+}
+function aggregateTopicVoteRecords(records) {
+  const scores = {};
+  for (const record of Object.values(records)) {
+    const weight = record && record.vote === "up" ? 1 : record && record.vote === "down" ? -1 : 0;
+    if (!weight || !Array.isArray(record.topics)) continue;
+    for (const topic of record.topics) {
+      scores[topic] = (scores[topic] || 0) + weight;
+    }
+  }
+  return scores;
+}
+function aggregateAuthorVoteRecords(records) {
+  const scores = {};
+  for (const record of Object.values(records)) {
+    const authorId = record && record.authorId;
+    const weight = record && record.vote === "up" ? 1 : record && record.vote === "down" ? -1 : 0;
+    if (authorId == null || !weight) continue;
+    scores[authorId] = (scores[authorId] || 0) + weight;
+  }
+  return scores;
+}
+const POSITIVE_COMMENT_TERMS = ["спасибо", "крут", "класс", "отлич", "люблю", "нрав", "понрав", "супер", "интересн", "полезн", "молодец", "вдохнов", "здорово", "good", "great", "love", "helpful", "nice", "awesome", "amazing", "useful"];
+const NEGATIVE_COMMENT_TERMS = ["плох", "ужас", "отврат", "ненрав", "ненавиж", "бред", "отстой", "глуп", "идиот", "туп", "скуч", "разочар", "обман", "фейк", "токсич", "позор", "hate", "awful", "terrible", "bad", "boring", "stupid", "disappoint", "scam", "fake", "toxic"];
+const COMMENT_NEGATIONS = new Set(["не", "нет", "ни", "not", "no", "never"]);
+function commentSentiment(comment) {
+  const text = stripHtml(safeStr(comment && comment.text)).toLowerCase();
+  const words = text.match(/[a-zа-яё]+/g) || [];
+  let score = 0;
+  for (let index = 0; index < words.length; index++) {
+    const word = words[index];
+    let polarity = POSITIVE_COMMENT_TERMS.some(term => word.startsWith(term)) ? 1 : 0;
+    if (!polarity && NEGATIVE_COMMENT_TERMS.some(term => word.startsWith(term))) polarity = -1;
+    if (!polarity) continue;
+    if (index > 0 && COMMENT_NEGATIONS.has(words[index - 1])) polarity *= -1;
+    score += polarity;
+  }
+  return Math.sign(score);
+}
+function negativeCommentPenalty(comments) {
+  let positive = 0;
+  let negative = 0;
+  for (const comment of comments || []) {
+    const sentiment = commentSentiment(comment);
+    if (sentiment > 0) positive++;else if (sentiment < 0) negative++;
+  }
+  const classified = positive + negative;
+  if (!classified) return 0;
+  const negativeRatio = negative / classified;
+  const confidence = classified / (classified + 5);
+  return Math.max(0, (negativeRatio - 0.55) / 0.45) * confidence * 0.18;
+}
 const REACTIONS = ["❤️", "😂", "👍", "😮", "😢", "🙏"];
 
 // Context-aware chat suggestions: quick replies adapt to the latest message
@@ -714,31 +797,6 @@ function suggestReplies(convo) {
   }
   return ["👍 Звучит хорошо", "Спасибо!", "Понял(а), договорились", "Дай посмотрю и отпишусь"];
 }
-const SORTS = [{
-  id: "hot",
-  label: "Горячее",
-  icon: Flame
-}, {
-  id: "new",
-  label: "Новые",
-  icon: Clock
-}, {
-  id: "top",
-  label: "Топ",
-  icon: TrendingUp
-}, {
-  id: "rising",
-  label: "Растущие",
-  icon: Sparkles
-}, {
-  id: "following",
-  label: "Подписки",
-  icon: Users
-}, {
-  id: "personal",
-  label: "Для вас",
-  icon: Sparkles
-}];
 const LANGUAGES = [{
   id: "de",
   label: "Deutsch",
@@ -752,613 +810,19 @@ const LANGUAGES = [{
   label: "Русский",
   short: "RU"
 }];
-const UI_TRANSLATIONS = {
-  ru: {
-    "Заголовок (необязательно)": "Заголовок (необязательно)",
-    "Share": "Поделиться",
-    "Reply": "Ответить",
-    "No comments yet. Be the first to say something.": "Пока нет комментариев. Напишите первым."
-  },
-  en: {
-    "Заголовок (необязательно)": "Title (optional)",
-    "Спорт": "Sports",
-    "Технологии": "Technology",
-    "Искусство": "Art",
-    "Путешествия": "Travel",
-    "Музыка": "Music",
-    "Еда": "Food",
-    "Игры": "Games",
-    "Кино": "Movies",
-    "Наука": "Science",
-    "Мода": "Fashion",
-    "Привет!": "Hi!",
-    "Как дела?": "How are you?",
-    "Давай знакомиться 😊": "Let's get acquainted 😊",
-    "👍 Звучит хорошо": "👍 Sounds good",
-    "Спасибо!": "Thanks!",
-    "Понял(а), договорились": "Got it, agreed",
-    "Дай посмотрю и отпишусь": "Let me check and get back to you",
-    "Перепишусь чуть позже": "I'll message a bit later",
-    "Привет! Как дела?": "Hi! How are you?",
-    "👋 Рад(а) тебя видеть!": "👋 Good to see you!",
-    "Спасибо, отлично! А у тебя?": "Thanks, great! And you?",
-    "Пожалуйста!": "You're welcome!",
-    "Всегда пожалуйста 😊": "Anytime 😊",
-    "Не за что!": "No problem!",
-    "Отлично, спасибо!": "Great, thanks!",
-    "Нормально, а у тебя?": "Fine, and you?",
-    "Всё по плану 🙂": "All according to plan 🙂",
-    "Встретимся в центре?": "Meet downtown?",
-    "Скину точку на карте": "I'll send a map pin",
-    "У меня на работе": "At my work",
-    "Давай у метро": "Let's meet by the metro",
-    "Давай в 18:00!": "Let's do 18:00!",
-    "Давай сегодня вечером": "Let's do tonight",
-    "Завтра удобнее?": "Is tomorrow better?",
-    "Где встретимся?": "Where should we meet?",
-    "В 19:00 подойдёт?": "Does 19:00 work?",
-    "Могу в 12:00": "I can do 12:00",
-    "Сейчас удобно?": "Is now convenient?",
-    "Давай ближе к вечеру": "Let's do later in the evening",
-    "Сколько стоит?": "How much is it?",
-    "Есть в наличии?": "Is it available?",
-    "Оформи заказ": "Place the order",
-    "Скинь ссылку": "Send the link",
-    "Да, конечно!": "Yes, of course!",
-    "Нет, пока 🙈": "No, not yet 🙈",
-    "Сейчас уточню и напишу": "I'll check and write back",
-    "Хороший вопрос 🙂": "Good question 🙂",
-    "Договорились! 👍": "Agreed! 👍",
-    "Отлично!": "Great!",
-    "Начинаем 🚀": "Let's start 🚀",
-    "Горячее": "Hot",
-    "Новые": "New",
-    "Топ": "Top",
-    "Растущие": "Rising",
-    "Главная": "Home",
-    "Страницы": "Pages",
-    "Сообщения": "Messages",
-    "Уведомления": "Notifications",
-    "Профиль": "Profile",
-    "Написать сообщение": "Message",
-    "Что-то пошло не так": "Something went wrong",
-    "Остальная часть приложения продолжает работать. Нажмите кнопку, чтобы продолжить.": "The rest of the app is still running. Press the button to continue.",
-    "Перезагрузить": "Reload",
-    "Повторить": "Retry",
-    "в сети": "online",
-    "был недавно": "seen recently",
-    "не в сети": "offline",
-    "только что": "just now",
-    "Пост": "Post",
-    "Репост": "Repost",
-    "от": "from",
-    "Не удалось расшифровать аудио": "Could not decrypt audio",
-    "Запись голосовых недоступна в этом браузере": "Voice recording is unavailable in this browser",
-    "Не удалось получить доступ к микрофону": "Could not access the microphone",
-    "Нельзя отправить: пользователь заблокирован": "Cannot send: user is blocked",
-    "Не удалось отправить голосовое сообщение": "Could not send voice message",
-    "Не удалось зашифровать голосовое сообщение": "Could not encrypt voice message",
-    "Новый пост в ленте": "New post in the feed",
-    "Новые посты в ленте": "New posts in the feed",
-    "🔒 не удалось расшифровать": "🔒 could not decrypt",
-    "Сохранено": "Saved",
-    "Убрано из сохранённых": "Removed from saved",
-    "Нельзя репостить свой пост": "You cannot repost your own post",
-    "Репост опубликован": "Repost published",
-    "Репост удалён": "Repost removed",
-    "Не удалось сделать репост": "Could not repost",
-    "Пользователь заблокирован": "User blocked",
-    "Пользователь разблокирован": "User unblocked",
-    "Не удалось изменить блокировку": "Could not update block",
-    "Не удалось отправить комментарий": "Could not send comment",
-    "Выберите файл с фото или видео": "Choose a photo or video file",
-    "Новый пост": "New post",
-    "Не удалось опубликовать": "Could not publish",
-    "Не удалось загрузить пользователей": "Could not load users",
-    "Не удалось начать диалог": "Could not start chat",
-    "Не удалось отправить сообщение": "Could not send message",
-    "Не удалось выполнить действие": "Could not complete action",
-    "Интересы сохранены": "Interests saved",
-    "Страницы без фильтра по интересам": "Pages without interest filtering",
-    "Не удалось сохранить интересы": "Could not save interests",
-    "Не удалось открыть страницу": "Could not open page",
-    "Не удалось открыть профиль": "Could not open profile",
-    "Имя слишком длинное": "Name is too long",
-    "Имя — только латинские буквы, цифры, пробелы и «- _ . '»": "Name can contain only Latin letters, numbers, spaces and \"- _ . '\"",
-    "Проверяем имя…": "Checking name...",
-    "Имя свободно": "Name is available",
-    "Это имя уже занято": "This name is already taken",
-    "Ник начинается с @, например @marina.k": "Handle starts with @, for example @marina.k",
-    "Ник — только латинские буквы, цифры и «_ . -»": "Handle can contain only Latin letters, numbers and \"_ . -\"",
-    "Проверяем ник…": "Checking handle...",
-    "Ник свободен": "Handle is available",
-    "Этот ник уже занят": "This handle is already taken",
-    "Заполните имя и ник": "Fill in name and handle",
-    "Профиль обновлён": "Profile updated",
-    "Не удалось сохранить профиль": "Could not save profile",
-    "Укажите название страницы": "Enter a page name",
-    "Страница создана": "Page created",
-    "Не удалось создать страницу": "Could not create page",
-    "Укажите заголовок": "Enter a title",
-    "Опубликовано на странице": "Published to page",
-    "Сначала создайте пост": "Create a post first",
-    "Выберите пост и медиа-файл": "Choose a post and media file",
-    "История добавлена": "Story added",
-    "Не удалось добавить историю": "Could not add story",
-    "На главную": "Home",
-    "Поиск людей и постов": "Search people and posts",
-    "Очистить поиск": "Clear search",
-    "Очистить": "Clear",
-    "Недавние запросы": "Recent searches",
-    "Удалить запрос": "Remove query",
-    "Удалить": "Remove",
-    "Напишите пост…": "Write a post...",
-    "Добавьте описание (необязательно)": "Add a description (optional)",
-    "Фото или видео": "Photo or video",
-    "Отмена": "Cancel",
-    "Опубликовать": "Publish",
-    "Лента обновляется автоматически": "Feed updates automatically",
-    "Обновление...": "Refreshing...",
-    "Обновить": "Refresh",
-    "Лента пуста — напишите первый пост": "The feed is empty - write the first post",
-    "Листайте дальше": "Keep scrolling",
-    "Вы всё прочитали": "You're all caught up",
-    "Название страницы": "Page name",
-    "О чём эта страница? (необязательно)": "What is this page about? (optional)",
-    "Создать": "Create",
-    "Что вам интересно?": "What are you interested in?",
-    "Выберите темы — и мы подберём страницы по вашим интересам": "Choose topics and we'll suggest pages for your interests",
-    "Пропустить": "Skip",
-    "Сохраняем…": "Saving...",
-    "Продолжить": "Continue",
-    "Мои интересы:": "My interests:",
-    "не выбраны": "not selected",
-    "Изменить": "Edit",
-    "Все": "All",
-    "Страниц пока нет — создайте первую": "No pages yet - create the first one",
-    "подписчиков": "followers",
-    "Вы подписаны": "Following",
-    "Подписаться": "Follow",
-    "Администратор:": "Administrator:",
-    "Новый пост на страницу": "New page post",
-    "Лента страницы": "Page feed",
-    "Загружаем страницу…": "Loading page...",
-    "Здесь пока нет постов — станьте первым": "No posts here yet - be the first",
-    "Ошибка в разделе сообщений": "Messages section error",
-    "Никого нет — зарегистрируйте второго пользователя": "No one here - register a second user",
-    "Нет сообщений": "No messages",
-    "🔒 Зашифровано": "🔒 Encrypted",
-    "Открытый диалог": "Open chat",
-    "Пока нет сообщений": "No messages yet",
-    "Напишите первым и поприветствуйте собеседника": "Write first and say hello",
-    "Вы заблокировали этого пользователя": "You blocked this user",
-    "Пользователь вас заблокировал": "This user blocked you",
-    "Сообщение": "Message",
-    "Голосовое сообщение": "Voice message",
-    "Нету новых уведомлений.": "No new notifications.",
-    "Но вы можете подписаться на эти «страницы»:": "But you can follow these pages:",
-    "Настройки": "Settings",
-    "Посты": "Posts",
-    "Наблюдатели": "Observers",
-    "Подписки": "Following",
-    "Настройки профиля": "Profile settings",
-    "Имя": "Name",
-    "Ник": "Handle",
-    "О себе": "About",
-    "Несколько слов о себе": "A few words about yourself",
-    "Сохранить": "Save",
-    "Репосты": "Reposts",
-    "Сохранённые посты": "Saved posts",
-    "У вас пока нет постов": "You don't have posts yet",
-    "Здесь появятся ваши репосты. Нажмите на иконку репоста у поста, чтобы поделиться им.": "Your reposts will appear here. Press the repost icon on a post to share it.",
-    "Пока ничего не сохранено. Нажмите на закладку у поста, чтобы добавить его сюда.": "Nothing saved yet. Press the bookmark on a post to add it here.",
-    "Загружаем профиль…": "Loading profile...",
-    "Наблюдаете": "Observing",
-    "Наблюдать": "Observe",
-    "Разблокировать": "Unblock",
-    "Заблокировать": "Block",
-    "Посты пользователя": "User posts",
-    "У пользователя пока нет постов": "This user has no posts yet",
-    "Поиск…": "Searching...",
-    "Возможно, вы имели в виду:": "Did you mean:",
-    "Люди": "People",
-    "Видео": "Video",
-    "Видео лента": "Video feed",
-    "Открыть видео ленту": "Open video feed",
-    "Видео лента пока пуста": "Video feed is empty",
-    "Смотреть пост": "Open post",
-    "Смена темы": "Theme",
-    "Светлая или тёмная тема оформления": "Light or dark appearance",
-    "Светлая": "Light",
-    "Тёмная": "Dark",
-    "Язык": "Language",
-    "Немецкий, английский или русский": "German, English or Russian",
-    "Выбор языка": "Language selection",
-    "Чёрный список": "Blacklist",
-    "Открыть": "Open",
-    "Аккаунт": "Account",
-    "Завершить сессию и вернуться к окну входа": "End the session and return to login",
-    "Выйти": "Log out",
-    "Список пуст — вы никого не блокировали": "The list is empty - you haven't blocked anyone",
-    "Репост сделан": "Reposted",
-    "Добавить комментарий": "Add a comment",
-    "Закрыть": "Close",
-    "Назад": "Back",
-    "Вперёд": "Forward",
-    "Новая история": "New story",
-    "К какому посту прикрепить": "Attach to which post",
-    "Подпись": "Caption",
-    "Необязательно": "Optional",
-    "Добавляем…": "Adding...",
-    "Добавить историю": "Add story",
-    "Скрыть": "Hide",
-    "Share": "Share",
-    "Reply": "Reply",
-    "No comments yet. Be the first to say something.": "No comments yet. Be the first to say something.",
-    "Приватный профиль": "Private profile",
-    "Посты видны только вам и списку разрешённых пользователей": "Posts are visible only to you and the users you allow",
-    "Закрытый": "Private",
-    "Открытый": "Public",
-    "Разрешения для просмотра": "Viewing permissions",
-    "Эти пользователи видят ваши посты, пока включён приватный профиль.": "These users can see your posts while your profile is private.",
-    "Имя или ник (например, @marina.k)": "Name or handle (e.g. @marina.k)",
-    "Добавить": "Add",
-    "Убрать": "Remove",
-    "Профиль закрыт": "Profile is private",
-    "Пользователь ограничил доступ к своим публикациям. Посты видны только тем, кто есть в списке разрешений на просмотр.": "This user has restricted access to their posts. Posts are only visible to people on the viewing permissions list.",
-    "Профиль теперь закрыт": "Profile is now private",
-    "Профиль открыт": "Profile is public",
-    "Не удалось изменить приватность": "Could not change privacy",
-    "Пользователь не найден": "User not found",
-    "Не удалось добавить": "Could not add user",
-    "Поделиться в чате": "Share to chat",
-    "Кому отправить этот пост? Собеседник получит миниатюру поста в личные сообщения.": "Who do you want to send this post to? They'll get the post thumbnail in a private message.",
-    "Нет диалогов — начните общение, чтобы поделиться постом": "No chats yet - start a chat to share posts",
-    "Отправка…": "Sending...",
-    "Пост отправлен в чат": "Post sent to chat",
-    "Не удалось отправить пост": "Could not send the post",
-    "По релевантности": "By relevance",
-    "По дате": "By date",
-    "По популярности": "By popularity",
-    "Комментарии": "Comments",
-    "Результаты по запросу": "Results for",
-    "Ничего не найдено по запросу": "Nothing found for",
-    "Возможно, вы имели в виду:": "Did you mean:",
-    "В комментариях": "In comments"
-  },
-  de: {
-    "Заголовок (необязательно)": "Titel (optional)",
-    "Спорт": "Sport",
-    "Технологии": "Technologie",
-    "Искусство": "Kunst",
-    "Путешествия": "Reisen",
-    "Музыка": "Musik",
-    "Еда": "Essen",
-    "Игры": "Spiele",
-    "Кино": "Filme",
-    "Наука": "Wissenschaft",
-    "Мода": "Mode",
-    "Привет!": "Hallo!",
-    "Как дела?": "Wie geht's?",
-    "Давай знакомиться 😊": "Lass uns kennenlernen 😊",
-    "👍 Звучит хорошо": "👍 Klingt gut",
-    "Спасибо!": "Danke!",
-    "Понял(а), договорились": "Verstanden, abgemacht",
-    "Дай посмотрю и отпишусь": "Ich schaue nach und melde mich",
-    "Перепишусь чуть позже": "Ich schreibe etwas später",
-    "Привет! Как дела?": "Hallo! Wie geht's?",
-    "👋 Рад(а) тебя видеть!": "👋 Schön, dich zu sehen!",
-    "Спасибо, отлично! А у тебя?": "Danke, super! Und dir?",
-    "Пожалуйста!": "Gern geschehen!",
-    "Всегда пожалуйста 😊": "Immer gern 😊",
-    "Не за что!": "Kein Problem!",
-    "Отлично, спасибо!": "Super, danke!",
-    "Нормально, а у тебя?": "Gut, und dir?",
-    "Всё по плану 🙂": "Alles nach Plan 🙂",
-    "Встретимся в центре?": "Treffen wir uns im Zentrum?",
-    "Скину точку на карте": "Ich sende dir einen Standort",
-    "У меня на работе": "Bei mir auf der Arbeit",
-    "Давай у метро": "Treffen wir uns an der Metro",
-    "Давай в 18:00!": "Machen wir 18:00!",
-    "Давай сегодня вечером": "Machen wir heute Abend",
-    "Завтра удобнее?": "Ist morgen besser?",
-    "Где встретимся?": "Wo treffen wir uns?",
-    "В 19:00 подойдёт?": "Passt 19:00?",
-    "Могу в 12:00": "Ich kann um 12:00",
-    "Сейчас удобно?": "Passt es jetzt?",
-    "Давай ближе к вечеру": "Lieber später am Abend",
-    "Сколько стоит?": "Wie viel kostet es?",
-    "Есть в наличии?": "Ist es verfügbar?",
-    "Оформи заказ": "Bestellung aufgeben",
-    "Скинь ссылку": "Schick den Link",
-    "Да, конечно!": "Ja, natürlich!",
-    "Нет, пока 🙈": "Nein, noch nicht 🙈",
-    "Сейчас уточню и напишу": "Ich prüfe es und schreibe dir",
-    "Хороший вопрос 🙂": "Gute Frage 🙂",
-    "Договорились! 👍": "Abgemacht! 👍",
-    "Отлично!": "Super!",
-    "Начинаем 🚀": "Los geht's 🚀",
-    "Горячее": "Heiß",
-    "Новые": "Neu",
-    "Топ": "Top",
-    "Растущие": "Aufsteigend",
-    "Главная": "Start",
-    "Страницы": "Seiten",
-    "Сообщения": "Nachrichten",
-    "Уведомления": "Benachrichtigungen",
-    "Профиль": "Profil",
-    "Написать сообщение": "Nachricht schreiben",
-    "Что-то пошло не так": "Etwas ist schiefgelaufen",
-    "Остальная часть приложения продолжает работать. Нажмите кнопку, чтобы продолжить.": "Der Rest der App läuft weiter. Drücke die Taste, um fortzufahren.",
-    "Перезагрузить": "Neu laden",
-    "Повторить": "Wiederholen",
-    "в сети": "online",
-    "был недавно": "kürzlich gesehen",
-    "не в сети": "offline",
-    "только что": "gerade eben",
-    "Пост": "Beitrag",
-    "Репост": "Repost",
-    "от": "von",
-    "Не удалось расшифровать аудио": "Audio konnte nicht entschlüsselt werden",
-    "Запись голосовых недоступна в этом браузере": "Sprachaufnahme ist in diesem Browser nicht verfügbar",
-    "Не удалось получить доступ к микрофону": "Kein Zugriff auf das Mikrofon",
-    "Нельзя отправить: пользователь заблокирован": "Senden nicht möglich: Nutzer ist blockiert",
-    "Не удалось отправить голосовое сообщение": "Sprachnachricht konnte nicht gesendet werden",
-    "Не удалось зашифровать голосовое сообщение": "Sprachnachricht konnte nicht verschlüsselt werden",
-    "Новый пост в ленте": "Neuer Beitrag im Feed",
-    "Новые посты в ленте": "Neue Beiträge im Feed",
-    "🔒 не удалось расшифровать": "🔒 konnte nicht entschlüsselt werden",
-    "Сохранено": "Gespeichert",
-    "Убрано из сохранённых": "Aus Gespeichert entfernt",
-    "Нельзя репостить свой пост": "Du kannst deinen eigenen Beitrag nicht reposten",
-    "Репост опубликован": "Repost veröffentlicht",
-    "Репост удалён": "Repost entfernt",
-    "Не удалось сделать репост": "Repost fehlgeschlagen",
-    "Пользователь заблокирован": "Nutzer blockiert",
-    "Пользователь разблокирован": "Nutzer entsperrt",
-    "Не удалось изменить блокировку": "Blockierung konnte nicht geändert werden",
-    "Не удалось отправить комментарий": "Kommentar konnte nicht gesendet werden",
-    "Выберите файл с фото или видео": "Wähle eine Foto- oder Videodatei",
-    "Новый пост": "Neuer Beitrag",
-    "Не удалось опубликовать": "Veröffentlichen fehlgeschlagen",
-    "Не удалось загрузить пользователей": "Nutzer konnten nicht geladen werden",
-    "Не удалось начать диалог": "Chat konnte nicht gestartet werden",
-    "Не удалось отправить сообщение": "Nachricht konnte nicht gesendet werden",
-    "Не удалось выполнить действие": "Aktion konnte nicht ausgeführt werden",
-    "Интересы сохранены": "Interessen gespeichert",
-    "Страницы без фильтра по интересам": "Seiten ohne Interessenfilter",
-    "Не удалось сохранить интересы": "Interessen konnten nicht gespeichert werden",
-    "Не удалось открыть страницу": "Seite konnte nicht geöffnet werden",
-    "Не удалось открыть профиль": "Profil konnte nicht geöffnet werden",
-    "Имя слишком длинное": "Name ist zu lang",
-    "Имя — только латинские буквы, цифры, пробелы и «- _ . '»": "Name darf nur lateinische Buchstaben, Zahlen, Leerzeichen und \"- _ . '\" enthalten",
-    "Проверяем имя…": "Name wird geprüft...",
-    "Имя свободно": "Name ist verfügbar",
-    "Это имя уже занято": "Dieser Name ist bereits vergeben",
-    "Ник начинается с @, например @marina.k": "Handle beginnt mit @, z. B. @marina.k",
-    "Ник — только латинские буквы, цифры и «_ . -»": "Handle darf nur lateinische Buchstaben, Zahlen und \"_ . -\" enthalten",
-    "Проверяем ник…": "Handle wird geprüft...",
-    "Ник свободен": "Handle ist verfügbar",
-    "Этот ник уже занят": "Dieser Handle ist bereits vergeben",
-    "Заполните имя и ник": "Name und Handle ausfüllen",
-    "Профиль обновлён": "Profil aktualisiert",
-    "Не удалось сохранить профиль": "Profil konnte nicht gespeichert werden",
-    "Укажите название страницы": "Seitennamen eingeben",
-    "Страница создана": "Seite erstellt",
-    "Не удалось создать страницу": "Seite konnte nicht erstellt werden",
-    "Укажите заголовок": "Titel eingeben",
-    "Опубликовано на странице": "Auf der Seite veröffentlicht",
-    "Сначала создайте пост": "Erstelle zuerst einen Beitrag",
-    "Выберите пост и медиа-файл": "Beitrag und Mediendatei wählen",
-    "История добавлена": "Story hinzugefügt",
-    "Не удалось добавить историю": "Story konnte nicht hinzugefügt werden",
-    "На главную": "Zur Startseite",
-    "Поиск людей и постов": "Personen und Beiträge suchen",
-    "Очистить поиск": "Suche löschen",
-    "Очистить": "Löschen",
-    "Недавние запросы": "Letzte Suchen",
-    "Удалить запрос": "Suchanfrage entfernen",
-    "Удалить": "Entfernen",
-    "Напишите пост…": "Schreibe einen Beitrag...",
-    "Добавьте описание (необязательно)": "Beschreibung hinzufügen (optional)",
-    "Фото или видео": "Foto oder Video",
-    "Отмена": "Abbrechen",
-    "Опубликовать": "Veröffentlichen",
-    "Лента обновляется автоматически": "Feed wird automatisch aktualisiert",
-    "Обновление...": "Aktualisierung...",
-    "Обновить": "Aktualisieren",
-    "Лента пуста — напишите первый пост": "Der Feed ist leer - schreibe den ersten Beitrag",
-    "Листайте дальше": "Weiter scrollen",
-    "Вы всё прочитали": "Du bist auf dem neuesten Stand",
-    "Название страницы": "Seitenname",
-    "О чём эта страница? (необязательно)": "Worum geht es auf dieser Seite? (optional)",
-    "Создать": "Erstellen",
-    "Что вам интересно?": "Was interessiert dich?",
-    "Выберите темы — и мы подберём страницы по вашим интересам": "Wähle Themen, und wir schlagen passende Seiten vor",
-    "Пропустить": "Überspringen",
-    "Сохраняем…": "Speichern...",
-    "Продолжить": "Weiter",
-    "Мои интересы:": "Meine Interessen:",
-    "не выбраны": "nicht gewählt",
-    "Изменить": "Ändern",
-    "Все": "Alle",
-    "Страниц пока нет — создайте первую": "Noch keine Seiten - erstelle die erste",
-    "подписчиков": "Follower",
-    "Вы подписаны": "Folge ich",
-    "Подписаться": "Folgen",
-    "Администратор:": "Administrator:",
-    "Новый пост на страницу": "Neuer Seitenbeitrag",
-    "Лента страницы": "Seitenfeed",
-    "Загружаем страницу…": "Seite wird geladen...",
-    "Здесь пока нет постов — станьте первым": "Hier gibt es noch keine Beiträge - sei der Erste",
-    "Ошибка в разделе сообщений": "Fehler im Nachrichtenbereich",
-    "Никого нет — зарегистрируйте второго пользователя": "Niemand da - registriere einen zweiten Nutzer",
-    "Нет сообщений": "Keine Nachrichten",
-    "🔒 Зашифровано": "🔒 Verschlüsselt",
-    "Открытый диалог": "Offener Chat",
-    "Пока нет сообщений": "Noch keine Nachrichten",
-    "Напишите первым и поприветствуйте собеседника": "Schreibe zuerst und begrüße dein Gegenüber",
-    "Вы заблокировали этого пользователя": "Du hast diesen Nutzer blockiert",
-    "Пользователь вас заблокировал": "Dieser Nutzer hat dich blockiert",
-    "Сообщение": "Nachricht",
-    "Голосовое сообщение": "Sprachnachricht",
-    "Нету новых уведомлений.": "Keine neuen Benachrichtigungen.",
-    "Но вы можете подписаться на эти «страницы»:": "Du kannst aber diesen Seiten folgen:",
-    "Настройки": "Einstellungen",
-    "Посты": "Beiträge",
-    "Наблюдатели": "Beobachter",
-    "Подписки": "Folge ich",
-    "Настройки профиля": "Profileinstellungen",
-    "Имя": "Name",
-    "Ник": "Handle",
-    "О себе": "Über mich",
-    "Несколько слов о себе": "Ein paar Worte über dich",
-    "Сохранить": "Speichern",
-    "Репосты": "Reposts",
-    "Сохранённые посты": "Gespeicherte Beiträge",
-    "У вас пока нет постов": "Du hast noch keine Beiträge",
-    "Здесь появятся ваши репосты. Нажмите на иконку репоста у поста, чтобы поделиться им.": "Deine Reposts erscheinen hier. Drücke das Repost-Symbol an einem Beitrag, um ihn zu teilen.",
-    "Пока ничего не сохранено. Нажмите на закладку у поста, чтобы добавить его сюда.": "Noch nichts gespeichert. Drücke das Lesezeichen an einem Beitrag, um ihn hier hinzuzufügen.",
-    "Загружаем профиль…": "Profil wird geladen...",
-    "Наблюдаете": "Beobachtest du",
-    "Наблюдать": "Beobachten",
-    "Разблокировать": "Entsperren",
-    "Заблокировать": "Blockieren",
-    "Посты пользователя": "Beiträge des Nutzers",
-    "У пользователя пока нет постов": "Dieser Nutzer hat noch keine Beiträge",
-    "Поиск…": "Suche...",
-    "Возможно, вы имели в виду:": "Meintest du:",
-    "Люди": "Personen",
-    "Видео": "Video",
-    "Видео лента": "Video-Feed",
-    "Открыть видео ленту": "Video-Feed öffnen",
-    "Видео лента пока пуста": "Video-Feed ist leer",
-    "Смотреть пост": "Beitrag öffnen",
-    "Смена темы": "Design",
-    "Светлая или тёмная тема оформления": "Helles oder dunkles Erscheinungsbild",
-    "Светлая": "Hell",
-    "Тёмная": "Dunkel",
-    "Язык": "Sprache",
-    "Немецкий, английский или русский": "Deutsch, Englisch oder Russisch",
-    "Выбор языка": "Sprachauswahl",
-    "Чёрный список": "Blacklist",
-    "Открыть": "Öffnen",
-    "Аккаунт": "Konto",
-    "Завершить сессию и вернуться к окну входа": "Sitzung beenden und zum Login zurückkehren",
-    "Выйти": "Abmelden",
-    "Список пуст — вы никого не блокировали": "Die Liste ist leer - du hast niemanden blockiert",
-    "Репост сделан": "Repost erstellt",
-    "Добавить комментарий": "Kommentar hinzufügen",
-    "Закрыть": "Schließen",
-    "Назад": "Zurück",
-    "Вперёд": "Vorwärts",
-    "Новая история": "Neue Story",
-    "К какому посту прикрепить": "An welchen Beitrag anhängen",
-    "Подпись": "Bildunterschrift",
-    "Необязательно": "Optional",
-    "Добавляем…": "Hinzufügen...",
-    "Добавить историю": "Story hinzufügen",
-    "Скрыть": "Ausblenden",
-    "Share": "Teilen",
-    "Reply": "Antworten",
-    "No comments yet. Be the first to say something.": "Noch keine Kommentare. Schreib als Erste/r.",
-    "Приватный профиль": "Privates Profil",
-    "Посты видны только вам и списку разрешённых пользователей": "Beiträge sind nur für dich und von dir erlaubte Nutzer sichtbar",
-    "Закрытый": "Privat",
-    "Открытый": "Öffentlich",
-    "Разрешения для просмотра": "Anzeigeberechtigungen",
-    "Эти пользователи видят ваши посты, пока включён приватный профиль.": "Diese Nutzer sehen deine Beiträge, solange dein Profil privat ist.",
-    "Имя или ник (например, @marina.k)": "Name oder Handle (z. B. @marina.k)",
-    "Добавить": "Hinzufügen",
-    "Убрать": "Entfernen",
-    "Профиль закрыт": "Profil ist privat",
-    "Пользователь ограничил доступ к своим публикациям. Посты видны только тем, кто есть в списке разрешений на просмотр.": "Dieser Nutzer hat den Zugriff auf seine Beiträge eingeschränkt. Beiträge sind nur für Personen auf der Anzeigeberechtigungsliste sichtbar.",
-    "Профиль теперь закрыт": "Profil ist jetzt privat",
-    "Профиль открыт": "Profil ist öffentlich",
-    "Не удалось изменить приватность": "Datenschutz konnte nicht geändert werden",
-    "Пользователь не найден": "Nutzer nicht gefunden",
-    "Не удалось добавить": "Hinzufügen fehlgeschlagen",
-    "Поделиться в чате": "Im Chat teilen",
-    "Кому отправить этот пост? Собеседник получит миниатюру поста в личные сообщения.": "Wem soll dieser Beitrag gesendet werden? Der Empfänger erhält die Beitrags-Minikarte in einer privaten Nachricht.",
-    "Нет диалогов — начните общение, чтобы поделиться постом": "Noch keine Chats - starte eine Unterhaltung, um Beiträge zu teilen",
-    "Отправка…": "Senden...",
-    "Пост отправлен в чат": "Beitrag an den Chat gesendet",
-    "Не удалось отправить пост": "Beitrag konnte nicht gesendet werden",
-    "По релевантности": "Nach Relevanz",
-    "По дате": "Nach Datum",
-    "По популярности": "Nach Beliebtheit",
-    "Комментарии": "Kommentare",
-    "Результаты по запросу": "Ergebnisse für",
-    "Ничего не найдено по запросу": "Nichts gefunden für",
-    "Возможно, вы имели в виду:": "Meintest du:",
-    "В комментариях": "In Kommentaren"
+function detectBrowserLanguage(supported) {
+  const preferences = typeof navigator !== "undefined" ? [...(navigator.languages || []), navigator.language] : [];
+  for (const preference of preferences) {
+    if (typeof preference !== "string") continue;
+    const normalized = preference.toLowerCase();
+    const match = supported.find(id => id.toLowerCase() === normalized) || supported.find(id => id.toLowerCase() === normalized.split("-")[0]);
+    if (match) return match;
   }
-};
-const REPORT_TRANSLATIONS = {
-  en: {
-    "Пожаловаться": "Report",
-    "Пожаловаться на пост": "Report post",
-    "Жалоба на аккаунт": "Report account",
-    "Жалоба на пост": "Report post",
-    "Жалоба будет рассмотрена конфиденциально.": "Your report will be reviewed confidentially.",
-    "Выберите причину": "Choose a reason",
-    "Спам или мошенничество": "Spam or fraud",
-    "Оскорбления или травля": "Abuse or bullying",
-    "Язык ненависти": "Hate speech",
-    "Угрозы или призывы к насилию": "Threats or calls for violence",
-    "Недопустимый сексуальный контент": "Prohibited sexual content",
-    "Незаконный контент": "Illegal content",
-    "Выдаёт себя за другого": "Impersonation",
-    "Другое": "Other",
-    "Комментарий (необязательно)": "Comment (optional)",
-    "Отправить жалобу": "Submit report",
-    "Жалоба отправлена. Спасибо, мы проверим её.": "Report submitted. Thank you; we'll review it.",
-    "Вы уже отправляли жалобу на этот объект": "You've already reported this item",
-    "Не удалось отправить жалобу": "Could not submit report"
-  },
-  de: {
-    "Пожаловаться": "Melden",
-    "Пожаловаться на пост": "Beitrag melden",
-    "Жалоба на аккаунт": "Konto melden",
-    "Жалоба на пост": "Beitrag melden",
-    "Жалоба будет рассмотрена конфиденциально.": "Deine Meldung wird vertraulich geprüft.",
-    "Выберите причину": "Grund auswählen",
-    "Спам или мошенничество": "Spam oder Betrug",
-    "Оскорбления или травля": "Beleidigung oder Mobbing",
-    "Язык ненависти": "Hassrede",
-    "Угрозы или призывы к насилию": "Drohungen oder Gewaltaufrufe",
-    "Недопустимый сексуальный контент": "Unzulässige sexuelle Inhalte",
-    "Незаконный контент": "Illegale Inhalte",
-    "Выдаёт себя за другого": "Identitätsbetrug",
-    "Другое": "Sonstiges",
-    "Комментарий (необязательно)": "Kommentar (optional)",
-    "Отправить жалобу": "Meldung senden",
-    "Жалоба отправлена. Спасибо, мы проверим её.": "Meldung gesendet. Danke, wir prüfen sie.",
-    "Вы уже отправляли жалобу на этот объект": "Du hast diesen Inhalt bereits gemeldet",
-    "Не удалось отправить жалобу": "Meldung konnte nicht gesendet werden"
-  }
-};
+  return supported.includes("de") ? "de" : supported[0] || "de";
+}
+let AVAILABLE_LANGUAGE_IDS = LANGUAGES.map(lang => lang.id);
+const LANGUAGE_OVERRIDES = {};
 const I18N_ATTRS = ["placeholder", "title", "aria-label"];
-const MEDIA_TRANSLATIONS = {
-  en: {
-    "Фото, аудио или файл": "Photo, audio or file",
-    "Прикрепить фото, аудио или файл": "Attach photo, audio or file",
-    "Размер вложения не должен превышать 8 МБ": "Attachment size must not exceed 8 MB",
-    "Голосовое сообщение": "Voice message",
-    "Аудиозапись": "Audio track",
-    "Прикреплённый файл": "Attached file",
-    "Файл": "File"
-  },
-  de: {
-    "Фото, аудио или файл": "Foto, Audio oder Datei",
-    "Прикрепить фото, аудио или файл": "Foto, Audio oder Datei anhängen",
-    "Размер вложения не должен превышать 8 МБ": "Anhänge dürfen höchstens 8 MB groß sein",
-    "Голосовое сообщение": "Sprachnachricht",
-    "Аудиозапись": "Audiotitel",
-    "Прикреплённый файл": "Angehängte Datei",
-    "Файл": "Datei"
-  }
-};
 function translateUiText(value, lang) {
   if (value == null) return value;
   const text = String(value);
@@ -1366,11 +830,7 @@ function translateUiText(value, lang) {
   if (!trimmed) return text;
   const leading = text.match(/^\s*/)[0];
   const trailing = text.match(/\s*$/)[0];
-  const dict = {
-    ...(UI_TRANSLATIONS[lang] || {}),
-    ...(REPORT_TRANSLATIONS[lang] || {}),
-    ...(MEDIA_TRANSLATIONS[lang] || {})
-  };
+  const dict = LANGUAGE_OVERRIDES[lang] || {};
   let translated = dict[trimmed];
   if (!translated && lang !== "ru") {
     const copied = trimmed.match(/^Ссылка скопирована: (.+)$/);
@@ -1387,12 +847,15 @@ function translateUiText(value, lang) {
     const joined = trimmed.match(/^Подписались на (.+)$/);
     const left = trimmed.match(/^Отписались от (.+)$/);
     const viewPermCount = trimmed.match(/^Кому открыт ваш профиль: (.+)$/);
-    if (copied) translated = (lang === "de" ? "Link kopiert: " : "Link copied: ") + copied[1];else if (updated) translated = (lang === "de" ? "Aktualisiert " : "Updated ") + updated[1];else if (loadError) translated = (lang === "de" ? "Ladefehler: " : "Loading error: ") + loadError[1];else if (blocked) translated = (lang === "de" ? "Blockierte Nutzer: " : "Blocked users: ") + blocked[1];else if (foundNothing) translated = (lang === "de" ? "Nichts gefunden für \"" : "Nothing found for \"") + foundNothing[1] + "\"";else if (wasAt) translated = (lang === "de" ? "gesehen um " : "seen at ") + wasAt[1];else if (wasYesterday) translated = (lang === "de" ? "gestern gesehen um " : "seen yesterday at ") + wasYesterday[1];else if (wasDate) translated = (lang === "de" ? "gesehen am " : "seen on ") + wasDate[1] + (lang === "de" ? " um " : " at ") + wasDate[2];else if (minutesAgo) translated = lang === "de" ? minutesAgo[1] + " Min." : minutesAgo[1] + " min";else if (hoursAgo) translated = lang === "de" ? hoursAgo[1] + " Std." : hoursAgo[1] + " h";else if (daysAgo) translated = lang === "de" ? daysAgo[1] + " T." : daysAgo[1] + " d";else if (joined) translated = (lang === "de" ? "Du folgst " : "Followed ") + joined[1];else if (left) translated = (lang === "de" ? "Du folgst nicht mehr " : "Unfollowed ") + left[1];else if (viewPermCount) translated = (lang === "de" ? "Wer sieht dein Profil: " : "Who can view your profile: ") + viewPermCount[1];
+    const geminiRequestError = trimmed.match(/^Не удалось обратиться к Gemini: (.+)$/);
+    const geminiResponseError = trimmed.match(/^Не удалось прочитать ответ Gemini: (.+)$/);
+    const geminiActionError = trimmed.match(/^Не удалось разобрать действие Gemini: (.+)$/);
+    if (copied) translated = (lang === "de" ? "Link kopiert: " : "Link copied: ") + copied[1];else if (updated) translated = (lang === "de" ? "Aktualisiert " : "Updated ") + updated[1];else if (loadError) translated = (lang === "de" ? "Ladefehler: " : "Loading error: ") + loadError[1];else if (blocked) translated = (lang === "de" ? "Blockierte Nutzer: " : "Blocked users: ") + blocked[1];else if (foundNothing) translated = (lang === "de" ? "Nichts gefunden für \"" : "Nothing found for \"") + foundNothing[1] + "\"";else if (wasAt) translated = (lang === "de" ? "gesehen um " : "seen at ") + wasAt[1];else if (wasYesterday) translated = (lang === "de" ? "gestern gesehen um " : "seen yesterday at ") + wasYesterday[1];else if (wasDate) translated = (lang === "de" ? "gesehen am " : "seen on ") + wasDate[1] + (lang === "de" ? " um " : " at ") + wasDate[2];else if (minutesAgo) translated = lang === "de" ? minutesAgo[1] + " Min." : minutesAgo[1] + " min";else if (hoursAgo) translated = lang === "de" ? hoursAgo[1] + " Std." : hoursAgo[1] + " h";else if (daysAgo) translated = lang === "de" ? daysAgo[1] + " T." : daysAgo[1] + " d";else if (joined) translated = (lang === "de" ? "Du folgst " : "Followed ") + joined[1];else if (left) translated = (lang === "de" ? "Du folgst nicht mehr " : "Unfollowed ") + left[1];else if (viewPermCount) translated = (lang === "de" ? "Wer sieht dein Profil: " : "Who can view your profile: ") + viewPermCount[1];else if (geminiRequestError) translated = (lang === "de" ? "Anfrage an Gemini fehlgeschlagen: " : "Gemini request failed: ") + geminiRequestError[1];else if (geminiResponseError) translated = (lang === "de" ? "Gemini-Antwort konnte nicht gelesen werden: " : "Could not read Gemini response: ") + geminiResponseError[1];else if (geminiActionError) translated = (lang === "de" ? "Gemini-Aktion konnte nicht verarbeitet werden: " : "Could not parse Gemini action: ") + geminiActionError[1];
   }
   return translated ? leading + translated + trailing : text;
 }
 function matchesKnownTranslation(current, original) {
-  return current === original || LANGUAGES.some(lang => translateUiText(original, lang.id) === current);
+  return current === original || AVAILABLE_LANGUAGE_IDS.some(lang => translateUiText(original, lang) === current);
 }
 function applyUiTranslations(lang) {
   if (typeof document === "undefined") return;
@@ -1563,6 +1026,15 @@ class AppBoundary extends React.Component {
 }
 function TapApp() {
   const [me, setMe] = useState(null);
+  const [languageOptions, setLanguageOptions] = useState(LANGUAGES);
+  const [initialLanguagePreference] = useState(() => {
+    try {
+      return localStorage.getItem("tap:language");
+    } catch (e) {
+      return null;
+    }
+  });
+  const languageManuallySelected = useRef(false);
   const [theme, setTheme] = useState(() => {
     try {
       return localStorage.getItem("tap:theme") === "light" ? "light" : "dark";
@@ -1579,12 +1051,7 @@ function TapApp() {
     }
   });
   const [language, setLanguage] = useState(() => {
-    try {
-      const saved = localStorage.getItem("tap:language");
-      return LANGUAGES.some(lang => lang.id === saved) ? saved : "ru";
-    } catch (e) {
-      return "ru";
-    }
+    return initialLanguagePreference && /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(initialLanguagePreference) ? initialLanguagePreference : detectBrowserLanguage(LANGUAGES.map(entry => entry.id));
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState("interface");
@@ -1663,8 +1130,15 @@ function TapApp() {
     } catch (e) {}
   }, [navHidden]);
   const [posts, setPosts] = useState([]);
+  const [topicViewScores, setTopicViewScores] = useState({});
+  const [topicFeedbackScores, setTopicFeedbackScores] = useState({});
+  const [authorFeedbackScores, setAuthorFeedbackScores] = useState({});
+  const topicViewRecordsRef = useRef({});
+  const topicFeedbackRecordsRef = useRef({});
+  const voteEncouragementShownRef = useRef(false);
+  const viewedFeedPostsRef = useRef(new Set());
+  const feedGridRef = useRef(null);
   const [tab, setTab] = useState("home");
-  const [sort, setSort] = useState("hot");
   const [query, setQuery] = useState("");
   const [searchUsers, setSearchUsers] = useState([]);
   const [searchPosts, setSearchPosts] = useState([]);
@@ -1762,7 +1236,8 @@ function TapApp() {
         const updatePost = post => post.id === action.postId ? {
           ...post,
           title: action.title,
-          body: action.body
+          body: action.body,
+          summary: ""
         } : post;
         setPosts(current => current.map(updatePost));
         setSearchPosts(current => current.map(updatePost));
@@ -1848,12 +1323,12 @@ function TapApp() {
   const orbCanvasRef = useRef(null);
   const orbSearchInputRef = useRef(null);
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
-  const [filterOpen, setFilterOpen] = useState(false);
-  const filterRef = useRef(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [composer, setComposer] = useState({
     title: "",
     body: "",
+    summaryEnabled: false,
+    autoCompleteEnabled: false,
     mediaUrl: "",
     mediaType: null,
     mediaName: "",
@@ -1862,6 +1337,13 @@ function TapApp() {
     scheduledAt: ""
   });
   const [composerPhotoLoading, setComposerPhotoLoading] = useState(false);
+  const [postSaving, setPostSaving] = useState(false);
+  const [postCompletion, setPostCompletion] = useState({
+    text: "",
+    loading: false,
+    error: ""
+  });
+  const postCompletionRequestRef = useRef(0);
   const [composerPollOpen, setComposerPollOpen] = useState(false);
   const postPollRef = useRef(null);
   const composerEditorRef = useRef(null);
@@ -1869,6 +1351,7 @@ function TapApp() {
   const [toasts, setToasts] = useState([]);
   const toastSeq = useRef(0);
   const [openPostId, setOpenPostId] = useState(null);
+  const [postViewCounts, setPostViewCounts] = useState({});
   const [replyTo, setReplyTo] = useState(null);
   const [commentMedia, setCommentMedia] = useState({
     url: "",
@@ -1898,17 +1381,11 @@ function TapApp() {
     own: {},
     view: {}
   });
-  const sortTabsRef = useRef(null);
-  const sortButtonsRef = useRef({});
   const [profileTabMarker, setProfileTabMarker] = useState({
     left: 0,
     width: 0
   });
   const [viewProfileTabMarker, setViewProfileTabMarker] = useState({
-    left: 0,
-    width: 0
-  });
-  const [sortMarker, setSortMarker] = useState({
     left: 0,
     width: 0
   });
@@ -2336,13 +1813,15 @@ function TapApp() {
         const saved = JSON.parse(localStorage.getItem("tap:ui:" + data.me.id) || "null");
         if (saved) {
           if (TABS.some(t => t.id === saved.tab)) setTab(saved.tab);
-          if (SORTS.some(s => s.id === saved.sort)) setSort(saved.sort);
           if (typeof saved.query === "string") setQuery(saved.query);
           if (saved.composer) {
+            const savedBody = saved.composer.body || "";
             setComposer(c => ({
               ...c,
               title: saved.composer.title || "",
-              body: saved.composer.body || ""
+              body: savedBody,
+              summaryEnabled: countNonEmptyPostLines(savedBody) >= 10 && Boolean(saved.composer.summaryEnabled),
+              autoCompleteEnabled: Boolean(saved.composer.autoCompleteEnabled)
             }));
           }
           if (saved.msgDrafts && typeof saved.msgDrafts === "object") {
@@ -2386,18 +1865,19 @@ function TapApp() {
     });
   }, []);
 
-  // Persist the user's UI state (tab, sort, search, draft, open page/thread)
+  // Persist the user's UI state (tab, search, draft, open page/thread)
   // per account so the next visit resumes exactly where they left off.
   useEffect(() => {
     if (!me || !uiLoaded) return;
     try {
       localStorage.setItem("tap:ui:" + me.id, JSON.stringify({
         tab,
-        sort,
         query,
         composer: {
           title: composer.title,
-          body: composer.body
+          body: composer.body,
+          summaryEnabled: Boolean(composer.summaryEnabled),
+          autoCompleteEnabled: Boolean(composer.autoCompleteEnabled)
         },
         msgDrafts,
         openPageId,
@@ -2405,7 +1885,77 @@ function TapApp() {
         viewUserId
       }));
     } catch (e) {}
-  }, [me, uiLoaded, tab, sort, query, composer, msgDrafts, openPageId, openConvoId, viewUserId]);
+  }, [me, uiLoaded, tab, query, composer, msgDrafts, openPageId, openConvoId, viewUserId]);
+  useEffect(() => {
+    if (!me) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem("tap:topic-views:" + me.id) || "{}");
+      const records = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+      topicViewRecordsRef.current = records;
+      viewedFeedPostsRef.current.clear();
+      setTopicViewScores(decayTopicViewRecords(records, Date.now()));
+      const savedVotes = JSON.parse(localStorage.getItem("tap:topic-votes:" + me.id) || "{}");
+      topicFeedbackRecordsRef.current = savedVotes && typeof savedVotes === "object" && !Array.isArray(savedVotes) ? savedVotes : {};
+      setTopicFeedbackScores(aggregateTopicVoteRecords(topicFeedbackRecordsRef.current));
+      setAuthorFeedbackScores(aggregateAuthorVoteRecords(topicFeedbackRecordsRef.current));
+    } catch (e) {
+      topicViewRecordsRef.current = {};
+      topicFeedbackRecordsRef.current = {};
+      viewedFeedPostsRef.current.clear();
+      setTopicViewScores({});
+      setTopicFeedbackScores({});
+      setAuthorFeedbackScores({});
+    }
+  }, [me && me.id]);
+  function recordTopicImpression(topics) {
+    if (!me) return;
+    const now = Date.now();
+    for (const topic of topics) {
+      const previous = topicViewRecordsRef.current[topic];
+      const previousScore = Number(previous && previous.score);
+      const updatedAt = Number(previous && previous.updatedAt);
+      const elapsed = Number.isFinite(updatedAt) ? Math.max(0, now - updatedAt) : 0;
+      const decayedScore = Number.isFinite(previousScore) ? previousScore * Math.exp(-elapsed / (30 * 24 * 60 * 60 * 1000)) : 0;
+      topicViewRecordsRef.current[topic] = {
+        score: decayedScore + 1,
+        updatedAt: now
+      };
+    }
+    try {
+      localStorage.setItem("tap:topic-views:" + me.id, JSON.stringify(topicViewRecordsRef.current));
+    } catch (e) {}
+    setTopicViewScores(decayTopicViewRecords(topicViewRecordsRef.current, now));
+  }
+  function recordTopicVote(postId, vote, topics, authorId) {
+    if (!me) return;
+    const records = topicFeedbackRecordsRef.current;
+    const previous = records[postId];
+    if ((previous && previous.vote) === vote) return;
+    if (vote) {
+      records[postId] = {
+        vote,
+        topics: previous && Array.isArray(previous.topics) ? previous.topics : topics,
+        authorId: previous && previous.authorId != null ? previous.authorId : authorId
+      };
+    } else {
+      delete records[postId];
+    }
+    try {
+      localStorage.setItem("tap:topic-votes:" + me.id, JSON.stringify(records));
+    } catch (e) {}
+    setTopicFeedbackScores(aggregateTopicVoteRecords(records));
+    setAuthorFeedbackScores(aggregateAuthorVoteRecords(records));
+    if (!voteEncouragementShownRef.current) {
+      voteEncouragementShownRef.current = true;
+      setToast("Спасибо за оценку! Она помогает подобрать интересные вам посты.");
+    }
+  }
+  useEffect(() => {
+    if (!me || tab === "home") return;
+    setTopicViewScores(decayTopicViewRecords(topicViewRecordsRef.current, Date.now()));
+    setTopicFeedbackScores(aggregateTopicVoteRecords(topicFeedbackRecordsRef.current));
+    setAuthorFeedbackScores(aggregateAuthorVoteRecords(topicFeedbackRecordsRef.current));
+  }, [tab, me && me.id]);
 
   // Mount the Quill rich-text editor whenever the post composer opens and keep
   // composer.body in sync with the editor's HTML (empty editor → empty body).
@@ -2429,9 +1979,11 @@ function TapApp() {
     });
     if (composer.body) q.clipboard.dangerouslyPasteHTML(composer.body);
     q.on("text-change", () => {
+      const body = q.getText().trim() ? q.root.innerHTML : "";
       setComposer(c => ({
         ...c,
-        body: q.getText().trim() ? q.root.innerHTML : ""
+        body,
+        summaryEnabled: countNonEmptyPostLines(body) >= 10 ? c.summaryEnabled : false
       }));
     });
     quillRef.current = q;
@@ -2439,6 +1991,57 @@ function TapApp() {
       quillRef.current = null;
     };
   }, [composerOpen]);
+  useEffect(() => {
+    const requestId = ++postCompletionRequestRef.current;
+    let timer = null;
+    let controller = null;
+    setPostCompletion({
+      text: "",
+      loading: false,
+      error: ""
+    });
+    const draft = postPlainText(composer.body).trimEnd();
+    if (!composerOpen || !composer.autoCompleteEnabled || postSaving || draft.trim().length < 30 || draft.length > 3500) {
+      return () => {
+        if (postCompletionRequestRef.current === requestId) postCompletionRequestRef.current += 1;
+      };
+    }
+    timer = setTimeout(() => {
+      if (postCompletionRequestRef.current !== requestId) return;
+      setPostCompletion({
+        text: "",
+        loading: true,
+        error: ""
+      });
+      controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      api("/api/ai/complete-post", {
+        draft
+      }, controller ? {
+        signal: controller.signal
+      } : undefined).then(result => {
+        if (postCompletionRequestRef.current === requestId) {
+          setPostCompletion({
+            text: result.completion || "",
+            loading: false,
+            error: ""
+          });
+        }
+      }).catch(e => {
+        if (postCompletionRequestRef.current === requestId) {
+          setPostCompletion({
+            text: "",
+            loading: false,
+            error: e.message || "Не удалось получить продолжение"
+          });
+        }
+      });
+    }, 1200);
+    return () => {
+      clearTimeout(timer);
+      if (controller) controller.abort();
+      if (postCompletionRequestRef.current === requestId) postCompletionRequestRef.current += 1;
+    };
+  }, [composerOpen, composer.autoCompleteEnabled, composer.body, postSaving]);
 
   // Same rich-text editor for the page/community post composer.
   useEffect(() => {
@@ -2531,7 +2134,7 @@ function TapApp() {
     const t = setInterval(() => setPresenceTick(n => n + 1), 30000);
     return () => clearInterval(t);
   }, []);
-  async function api(path, body) {
+  async function api(path, body, options) {
     const headers = {
       "Content-Type": "application/json"
     };
@@ -2541,7 +2144,8 @@ function TapApp() {
       method: "POST",
       credentials: "same-origin",
       headers,
-      body: body ? JSON.stringify(body) : undefined
+      body: body ? JSON.stringify(body) : undefined,
+      signal: options && options.signal
     });
     if (res.status === 401) {
       window.location.href = "/login";
@@ -2679,12 +2283,54 @@ function TapApp() {
     document.body.style.background = bg;
   }, [theme, accent]);
   useEffect(() => {
+    let cancelled = false;
+    fetch("/static/i18n/languages.json").then(response => {
+      if (!response.ok) throw new Error("Could not load language catalog (" + response.status + ")");
+      return response.json();
+    }).then(catalog => {
+      if (!Array.isArray(catalog)) throw new Error("Language catalog must be an array");
+      const valid = catalog.filter(entry => entry && typeof entry.id === "string" && /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(entry.id) && typeof entry.label === "string" && typeof entry.short === "string");
+      if (!valid.some(entry => entry.id === "ru")) {
+        throw new Error("Language catalog must include Russian (ru)");
+      }
+      if (cancelled) return;
+      const merged = Array.from(new Map([...LANGUAGES, ...valid].map(entry => [entry.id, entry])).values());
+      AVAILABLE_LANGUAGE_IDS = merged.map(entry => entry.id);
+      setLanguageOptions(merged);
+      setLanguage(current => {
+        if (languageManuallySelected.current && merged.some(entry => entry.id === current)) return current;
+        if (initialLanguagePreference && merged.some(entry => entry.id === initialLanguagePreference)) return current;
+        return detectBrowserLanguage(merged.map(entry => entry.id));
+      });
+    }).catch(error => console.error("Language catalog error:", error));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  useEffect(() => {
     try {
       localStorage.setItem("tap:language", language);
     } catch (e) {}
     document.documentElement.lang = language;
+    let cancelled = false;
     const run = () => applyUiTranslations(language);
-    run();
+    fetch("/static/i18n/" + encodeURIComponent(language) + ".json").then(response => {
+      if (!response.ok) throw new Error("Could not load " + language + " translations (" + response.status + ")");
+      return response.json();
+    }).then(dictionary => {
+      if (!dictionary || Array.isArray(dictionary) || typeof dictionary !== "object") {
+        throw new Error("Translation file must contain a JSON object");
+      }
+      for (const [key, value] of Object.entries(dictionary)) {
+        if (typeof value !== "string") throw new Error("Translation for \"" + key + "\" must be a string");
+      }
+      if (cancelled) return;
+      LANGUAGE_OVERRIDES[language] = dictionary;
+      run();
+    }).catch(error => {
+      console.error("Translation file error:", error);
+      if (!cancelled) run();
+    });
     const raf = requestAnimationFrame(run);
     const root = document.getElementById("root");
     const observer = root ? new MutationObserver(run) : null;
@@ -2698,6 +2344,7 @@ function TapApp() {
       });
     }
     return () => {
+      cancelled = true;
       cancelAnimationFrame(raf);
       if (observer) observer.disconnect();
     };
@@ -2976,6 +2623,21 @@ function TapApp() {
   useEffect(() => {
     setReplyTo(null);
   }, [openPostId]);
+  useEffect(() => {
+    if (openPostId == null) return;
+    let active = true;
+    api(`/api/posts/${openPostId}/view`).then(result => {
+      if (active) setPostViewCounts(counts => ({
+        ...counts,
+        [openPostId]: result.views
+      }));
+    }).catch(e => {
+      if (active && e.message !== "auth") setToast("Не удалось загрузить количество просмотров");
+    });
+    return () => {
+      active = false;
+    };
+  }, [openPostId]);
 
   // ---- E2EE helpers (client-side encryption for direct messages) ----
   const keyUsersRef = useRef({});
@@ -3236,22 +2898,7 @@ function TapApp() {
     const convs = await decryptConvosList(data.conversations || [], data.me.id);
     setConversations(convs);
   }
-  useEffect(() => setVisibleCount(BATCH_SIZE), [sort, query]);
-  useEffect(() => {
-    if (!filterOpen) return;
-    const handleOutside = event => {
-      if (filterRef.current && !filterRef.current.contains(event.target)) setFilterOpen(false);
-    };
-    const handleEscape = event => {
-      if (event.key === "Escape") setFilterOpen(false);
-    };
-    document.addEventListener("pointerdown", handleOutside);
-    document.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("pointerdown", handleOutside);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [filterOpen]);
+  useEffect(() => setVisibleCount(BATCH_SIZE), [query]);
 
   // Server-side search (posts + users + pages + comments) with debounce.
   useEffect(() => {
@@ -3479,16 +3126,118 @@ function TapApp() {
     }
   }
   const filtered = useMemo(() => {
-    let list = posts;
-    const arr = [...list];
-    if (sort === "following") arr.splice(0, arr.length, ...arr.filter(p => p.followed));
-    if (sort === "personal") arr.sort((a, b) => (b.followed ? 100 : 0) + b.score + b.comments.length * 2 - ((a.followed ? 100 : 0) + a.score + a.comments.length * 2));
-    if (sort === "hot") arr.sort((a, b) => b.score + b.comments.length * 2 - (a.score + a.comments.length * 2));
-    if (sort === "new") arr.sort((a, b) => b.createdAt - a.createdAt);
-    if (sort === "top") arr.sort((a, b) => b.score - a.score);
-    if (sort === "rising") arr.sort((a, b) => b.comments.length - a.comments.length);
-    return arr;
-  }, [posts, sort]);
+    const maxTopicViews = Object.values(topicViewScores).reduce((max, score) => Math.max(max, score), 0);
+    const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+    const now = Date.now();
+    const candidates = posts.map(post => {
+      const score = Number(post.score) || 0;
+      const upVotes = post.upVotes == null ? Math.max(0, score) : Math.max(0, Number(post.upVotes) || 0);
+      const downVotes = post.downVotes == null ? Math.max(0, -score) : Math.max(0, Number(post.downVotes) || 0);
+      const voteCount = upVotes + downVotes;
+      const bayesianVoteRate = (upVotes + 2) / (voteCount + 4);
+      const voteConfidence = voteCount / (voteCount + 4);
+      const voteQuality = clamp(0.5 + (bayesianVoteRate - 0.5) * 2 * voteConfidence, 0, 1);
+      const views = Math.max(0, Number(post.views) || 0);
+      const comments = Number(post.comments && post.comments.length) || 0;
+      const reposts = Math.max(0, Number(post.reposts) || 0);
+      const activity = voteCount + comments * 2 + reposts * 3;
+      const exposureConfidence = views / (views + 20);
+      const engagementRate = activity / (activity + views + 10);
+      const popularityIndex = voteQuality * 0.5 + exposureConfidence * 0.25 + engagementRate * 0.25;
+      const topics = getPostTopics(post);
+      const topicAffinities = topics.map(topic => {
+        const historyIndex = maxTopicViews > 0 ? Math.log1p(topicViewScores[topic] || 0) / Math.log1p(maxTopicViews) : 0.5;
+        const topicSignal = (topicViewScores[topic] || 0) + (topicFeedbackScores[topic] || 0) * 4;
+        const feedbackIndex = 0.5 + 0.5 * topicSignal / (Math.abs(topicSignal) + 5);
+        const preferenceIndex = interests.includes(topic) ? 0.65 : 0.5;
+        const affinity = topicSignal === 0 ? Math.max(historyIndex, preferenceIndex) : feedbackIndex;
+        return {
+          topic,
+          affinity: clamp(affinity, 0, 1)
+        };
+      });
+      const strongestTopicFit = Math.max(...topicAffinities.map(({
+        affinity
+      }) => 1 - Math.abs(popularityIndex - affinity)));
+      const averageTopicFit = topicAffinities.reduce((sum, {
+        affinity
+      }) => sum + 1 - Math.abs(popularityIndex - affinity), 0) / topicAffinities.length;
+      const topicFit = strongestTopicFit * 0.7 + averageTopicFit * 0.3;
+      const authorSignal = authorFeedbackScores[post.authorId] || 0;
+      const interactedWithAuthor = (post.comments || []).some(comment => me && comment.authorId === me.id);
+      const authorAffinity = clamp(0.5 + 0.5 * authorSignal / (Math.abs(authorSignal) + 3) + (post.followed ? 0.18 : 0) + (interactedWithAuthor ? 0.08 : 0), 0, 1);
+      const createdAt = Number(post.createdAt) * 1000;
+      const ageHours = Number.isFinite(createdAt) && createdAt > 0 ? Math.max(0, (now - createdAt) / 3600000) : 0;
+      const freshness = Math.exp(-ageHours / 48);
+      const directInteraction = (post.saved ? 0.6 : 0) + (interactedWithAuthor ? 1 : 0);
+      const commentPenalty = negativeCommentPenalty(post.comments);
+      const unexploredTopic = topicAffinities.some(({
+        topic
+      }) => !interests.includes(topic) && !topicViewScores[topic] && !topicFeedbackScores[topic]);
+      return {
+        post,
+        topics: topicAffinities.map(({
+          topic
+        }) => topic),
+        score: popularityIndex * 0.25 + topicFit * 0.35 + authorAffinity * 0.2 + freshness * 0.15 + clamp(directInteraction, 0, 1) * 0.05 - commentPenalty + (unexploredTopic ? freshness * 0.025 : 0)
+      };
+    });
+    candidates.sort((a, b) => b.score - a.score || (Number(b.post.createdAt) || 0) - (Number(a.post.createdAt) || 0));
+    const remaining = candidates.splice(0, Math.min(100, candidates.length));
+    const ranked = [];
+    while (remaining.length) {
+      let bestIndex = 0;
+      let bestAdjustedScore = -Infinity;
+      for (let index = 0; index < remaining.length; index++) {
+        const candidate = remaining[index];
+        const recent = ranked.slice(-4);
+        const repeatedTopics = recent.filter(item => candidate.topics.some(topic => item.topics.includes(topic))).length;
+        const recentAuthor = ranked.slice(-2).some(item => item.post.authorId === candidate.post.authorId);
+        const diversityPenalty = repeatedTopics * 0.045 + (recentAuthor ? 0.08 : 0);
+        const adjustedScore = candidate.score - diversityPenalty;
+        if (adjustedScore > bestAdjustedScore || adjustedScore === bestAdjustedScore && (Number(candidate.post.createdAt) || 0) > (Number(remaining[bestIndex].post.createdAt) || 0)) {
+          bestIndex = index;
+          bestAdjustedScore = adjustedScore;
+        }
+      }
+      ranked.push(remaining.splice(bestIndex, 1)[0]);
+    }
+    return ranked.concat(candidates).map(({
+      post
+    }) => post);
+  }, [posts, topicViewScores, topicFeedbackScores, authorFeedbackScores, interests, me && me.id]);
+  useEffect(() => {
+    if (tab !== "home" || !me || !feedGridRef.current || !("IntersectionObserver" in window)) return;
+    const timers = new Map();
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.3) {
+          if (timers.has(entry.target)) continue;
+          const postId = entry.target.getAttribute("data-feed-post-id");
+          if (!postId || viewedFeedPostsRef.current.has(postId)) continue;
+          const timer = window.setTimeout(() => {
+            timers.delete(entry.target);
+            if (viewedFeedPostsRef.current.has(postId)) return;
+            viewedFeedPostsRef.current.add(postId);
+            const topics = (entry.target.getAttribute("data-feed-topics") || "Общее").split("|");
+            recordTopicImpression(topics);
+          }, 1000);
+          timers.set(entry.target, timer);
+        } else if (timers.has(entry.target)) {
+          window.clearTimeout(timers.get(entry.target));
+          timers.delete(entry.target);
+        }
+      }
+    }, {
+      threshold: [0.3]
+    });
+    feedGridRef.current.querySelectorAll(".t-card[data-feed-post-id]").forEach(card => observer.observe(card));
+    return () => {
+      observer.disconnect();
+      timers.forEach(timer => window.clearTimeout(timer));
+      timers.clear();
+    };
+  }, [tab, me && me.id, filtered, visibleCount]);
   const pagePosts = filtered.slice(0, visibleCount);
   const hasMore = visibleCount < filtered.length;
   const homeVideos = filtered.filter(p => p.media && p.media.type === "video");
@@ -3526,12 +3275,11 @@ function TapApp() {
     const update = () => {
       updateMarker(profileTabsRef, profileTabButtonsRef.current.own, profileTab, setProfileTabMarker);
       updateMarker(viewProfileTabsRef, profileTabButtonsRef.current.view, viewProfileTab, setViewProfileTabMarker);
-      updateMarker(sortTabsRef, sortButtonsRef.current, sort, setSortMarker);
     };
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
-  }, [profileTab, viewProfileTab, sort, viewUserId, viewUser, tab, savedPosts.length]);
+  }, [profileTab, viewProfileTab, viewUserId, viewUser, tab, savedPosts.length]);
   const unreadMsgCount = conversations.filter(c => c.unread).length;
   const unreadNotifCount = notifications.filter(n => n.unread).length;
   const islandCount = unreadMsgCount + unreadNotifCount;
@@ -3570,11 +3318,16 @@ function TapApp() {
     }));
     api(`/api/posts/${id}/vote`, {
       direction: dir
-    }).then(r => applyToPost(id, x => ({
-      ...x,
-      score: r.score,
-      voted: r.voted
-    }))).catch(() => {});
+    }).then(r => {
+      applyToPost(id, x => ({
+        ...x,
+        score: r.score,
+        upVotes: r.upVotes,
+        downVotes: r.downVotes,
+        voted: r.voted
+      }));
+      recordTopicVote(id, r.voted, getPostTopics(p), p.authorId);
+    }).catch(() => {});
   }
   function toggleSave(id) {
     const p = findPost(id);
@@ -3968,6 +3721,8 @@ function TapApp() {
       setComposer({
         title: draft.title || "",
         body: draft.body || "",
+        summaryEnabled: Boolean(draft.summary),
+        autoCompleteEnabled: false,
         mediaUrl: draft.media && draft.media.url ? draft.media.url : "",
         mediaType: draft.media ? draft.media.type : null,
         mediaName: "",
@@ -3982,13 +3737,44 @@ function TapApp() {
       setToast("Черновик открыт");
     }).catch(e => setToast(e.message || "Не удалось загрузить черновики"));
   }
+  function applyPostCompletion() {
+    const text = postCompletion.text.trim();
+    if (!text) return;
+    const editor = quillRef.current;
+    if (editor) {
+      const end = editor.getLength() - 1;
+      const currentText = editor.getText().slice(0, end);
+      const separator = currentText && !/\s$/.test(currentText) ? " " : "";
+      editor.insertText(end, separator + text, "user");
+      editor.setSelection(editor.getLength() - 1, 0, "user");
+    } else {
+      setComposer(current => {
+        const separator = current.body && !/\s$/.test(current.body) ? " " : "";
+        return {
+          ...current,
+          body: current.body + separator + text
+        };
+      });
+    }
+    setPostCompletion({
+      text: "",
+      loading: false,
+      error: ""
+    });
+  }
   function submitPost(e) {
     e.preventDefault();
+    if (postSaving) return;
     const bodyText = stripHtml(composer.body).replace(/\s+/g, " ").trim();
+    const bodyLineCount = countNonEmptyPostLines(composer.body);
     const title = composer.title.trim() || (composer.mediaType === "audio" || composer.mediaType === "file" ? composer.mediaName : "");
     const poll = composerPollOpen && postPollRef.current ? postPollRef.current.value : null;
     if (composerPollOpen && !poll) {
       setToast("Добавьте вопрос и минимум два варианта");
+      return;
+    }
+    if (composer.summaryEnabled && bodyLineCount < 10) {
+      setToast("Для сводки нужно не меньше 10 непустых строк");
       return;
     }
     if (!title && !bodyText && !composer.mediaUrl && !composer.photos.length && !poll && (composer.postStatus || "published") !== "draft") return;
@@ -3997,6 +3783,7 @@ function TapApp() {
       body: composer.body.trim(),
       status: composer.postStatus || "published"
     };
+    if (composer.summaryEnabled) payload.summary_enabled = true;
     if (composer.postStatus === "scheduled") {
       if (!composer.scheduledAt) {
         setToast("Укажите время публикации");
@@ -4011,6 +3798,7 @@ function TapApp() {
       payload.media_url = composer.mediaUrl;
       payload.media_type = composer.mediaType;
     }
+    setPostSaving(true);
     api("/api/posts", payload).then(r => {
       if ((composer.postStatus || "published") === "published") {
         setPosts(prev => [{
@@ -4021,6 +3809,8 @@ function TapApp() {
       setComposer({
         title: "",
         body: "",
+        summaryEnabled: false,
+        autoCompleteEnabled: false,
         mediaUrl: "",
         mediaType: null,
         mediaName: "",
@@ -4030,10 +3820,9 @@ function TapApp() {
       });
       setComposerPollOpen(false);
       setComposerOpen(false);
-      setSort("new");
       setVisibleCount(BATCH_SIZE);
       setToast(composer.postStatus === "draft" ? "Черновик сохранён" : composer.postStatus === "scheduled" ? "Публикация запланирована" : "Posted");
-    }).catch(e => setToast(e.message || "Не удалось опубликовать"));
+    }).catch(e => setToast(e.message || "Не удалось опубликовать")).finally(() => setPostSaving(false));
   }
 
   // ----------------------- Boards -----------------------
@@ -6006,6 +5795,8 @@ function TapApp() {
       className: "t-card-actions"
     }, /*#__PURE__*/React.createElement("button", {
       className: "t-card-act up" + (p.voted === "up" ? " active" : ""),
+      title: "Нравится — показывать больше похожих публикаций",
+      "aria-label": "Нравится, показывать больше похожих публикаций",
       onClick: e => {
         e.stopPropagation();
         vote(p.id, "up");
@@ -6015,6 +5806,8 @@ function TapApp() {
       fill: p.voted === "up" ? "currentColor" : "none"
     }), formatScore(p.score)), /*#__PURE__*/React.createElement("button", {
       className: "t-card-act down" + (p.voted === "down" ? " active" : ""),
+      title: "Не нравится — показывать меньше похожих публикаций",
+      "aria-label": "Не нравится, показывать меньше похожих публикаций",
       onClick: e => {
         e.stopPropagation();
         vote(p.id, "down");
@@ -6073,6 +5866,8 @@ function TapApp() {
     return /*#__PURE__*/React.createElement("div", {
       key: p.id,
       className: "t-card" + (isText ? " t-card-text" : "") + (p.pollId ? " t-card-poll" : ""),
+      "data-feed-post-id": p.id,
+      "data-feed-topics": getPostTopics(p).join("|"),
       onClick: () => setOpenPostId(p.id)
     }, isText ? /*#__PURE__*/React.createElement("div", {
       className: "t-card-text"
@@ -6091,7 +5886,9 @@ function TapApp() {
     }, renderHashtags(displayTitle, tag => {
       setQuery(tag);
       saveRecentSearch(tag);
-    })), p.body && /*#__PURE__*/React.createElement("div", {
+    })), p.summary ? /*#__PURE__*/React.createElement("div", {
+      className: "t-card-summary"
+    }, /*#__PURE__*/React.createElement("small", null, "Краткое содержание"), p.summary) : p.body && /*#__PURE__*/React.createElement("div", {
       className: "t-card-text-preview" + (htmlLike(p.body) ? " html" : ""),
       dangerouslySetInnerHTML: {
         __html: bodyContent(p.body)
@@ -6206,7 +6003,9 @@ function TapApp() {
     }, renderHashtags(displayTitle, tag => {
       setQuery(tag);
       saveRecentSearch(tag);
-    })), p.pollId && /*#__PURE__*/React.createElement("div", {
+    })), p.summary && /*#__PURE__*/React.createElement("div", {
+      className: "t-card-summary"
+    }, /*#__PURE__*/React.createElement("small", null, "Краткое содержание"), p.summary), p.pollId && /*#__PURE__*/React.createElement("div", {
       className: "t-poll-wrap",
       onClick: e => e.stopPropagation()
     }, /*#__PURE__*/React.createElement("tap-poll", {
@@ -6517,6 +6316,19 @@ function TapApp() {
         .t-chat-poll-composer { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px; }
         .t-chat-poll-composer .t-btn-solid { margin-top: 10px; }
         .t-composer textarea { resize: vertical; min-height: 60px; }
+        .t-summary-toggle, .t-autocomplete-toggle { display: flex; align-items: flex-start; gap: 9px; margin: 4px 0 12px; padding: 10px 11px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); cursor: pointer; }
+        .t-summary-toggle input, .t-autocomplete-toggle input { width: auto; margin: 2px 0 0; accent-color: var(--gold); }
+        .t-summary-toggle span, .t-autocomplete-toggle span { display: grid; gap: 4px; font-size: 12px; color: var(--text); }
+        .t-summary-toggle small, .t-autocomplete-toggle small { color: var(--text-faint); font-size: 10.5px; line-height: 1.4; }
+        .t-summary-toggle.disabled, .t-autocomplete-toggle.disabled { cursor: not-allowed; opacity: .7; }
+        .t-autocomplete-panel { margin: 0 0 12px; padding: 10px 11px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text-dim); font-size: 11px; line-height: 1.5; }
+        .t-autocomplete-panel strong { color: var(--gold); }
+        .t-autocomplete-suggestion { margin: 6px 0 9px; white-space: pre-wrap; }
+        .t-autocomplete-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+        .t-card-summary { margin: 7px 0; padding: 8px 9px; border-left: 2px solid var(--gold); border-radius: 0 8px 8px 0; background: rgba(var(--gold-rgb), .08); color: var(--text-dim); font-size: 11.5px; line-height: 1.45; }
+        .t-card-summary small { display: block; margin-bottom: 3px; color: var(--gold); font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+        .t-modal-summary { margin: 0 0 14px; padding: 12px; border-left: 3px solid var(--gold); border-radius: 0 10px 10px 0; background: var(--surface); color: var(--text-dim); font-size: 13px; line-height: 1.55; }
+        .t-modal-summary strong { display: block; margin-bottom: 5px; color: var(--gold); font-size: 10px; text-transform: uppercase; letter-spacing: .05em; }
         .t-composer .ql-toolbar { background: var(--bg); border: 1px solid var(--border); border-radius: 10px 10px 0 0; border-bottom: none; padding: 6px 8px; }
         .t-composer .ql-container { border: 1px solid var(--border); border-radius: 0 0 10px 10px; background: var(--bg); font-family: 'Unbounded', sans-serif; font-size: 13.5px; margin-bottom: 8px; }
         .t-composer .ql-editor { min-height: 96px; max-height: 260px; color: var(--text); padding: 10px 11px; }
@@ -6572,21 +6384,10 @@ function TapApp() {
         .t-btn-solid { background: var(--gold); border: none; color: #17170F; font-weight: 600; padding: 7px 16px; border-radius: 999px; font-size: 13px; cursor: pointer; font-family: 'Unbounded', sans-serif; }
         .t-btn-solid:disabled { opacity: 0.4; cursor: not-allowed; }
 
-        .t-filter-wrap { position: relative; width: fit-content; margin-bottom: 16px; z-index: 12; }
-        .t-filter-button { display: flex; align-items: center; gap: 7px; min-height: 36px; background: var(--surface); border: 1px solid var(--border); color: var(--text-dim); padding: 7px 12px; border-radius: 999px; font-size: 12.5px; cursor: pointer; transition: border-color .18s, color .18s, transform .18s, background .18s; font-family: 'Unbounded', sans-serif; }
-        .t-filter-button:hover, .t-filter-button.open { border-color: var(--gold); color: var(--text); }
-        .t-filter-button:active { transform: scale(.96); }
-        .t-filter-button.open svg { transform: rotate(180deg); }
-        .t-filter-button svg { transition: transform .25s cubic-bezier(.22,1,.36,1); }
-        .t-filter-popover { position: absolute; top: calc(100% + 8px); left: 0; width: 220px; display: grid; gap: 5px; padding: 7px; background: var(--card); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 18px 45px rgba(0,0,0,.38); transform-origin: top left; animation: t-filter-pop .18s cubic-bezier(.22,1,.36,1); }
-        .t-filter-option { display: flex; align-items: center; gap: 9px; width: 100%; background: transparent; border: none; color: var(--text-dim); padding: 9px 10px; border-radius: 10px; font-size: 12.5px; text-align: left; cursor: pointer; transition: background .15s, color .15s, transform .15s; font-family: 'Unbounded', sans-serif; }
-        .t-filter-option:hover { background: var(--surface); color: var(--text); }
-        .t-filter-option:active { transform: scale(.98); }
-        .t-filter-option.active { background: linear-gradient(135deg, rgba(var(--gold-rgb),.18), rgba(var(--rust-rgb),.12)); color: var(--gold); }
-        .t-filter-check { margin-left: auto; opacity: 0; color: var(--gold); }
-        .t-filter-option.active .t-filter-check { opacity: 1; }
-        @keyframes t-filter-pop { from { opacity: 0; transform: translateY(-6px) scale(.94); } to { opacity: 1; transform: translateY(0) scale(1); } }
-        @media (prefers-reduced-motion: reduce) { .t-filter-popover, .t-filter-button, .t-filter-button svg { animation: none; transition: none; } }
+        .t-feed-personalized { display: flex; align-items: flex-start; gap: 8px; width: fit-content; margin-bottom: 16px; color: var(--text-dim); font-size: 12.5px; font-family: 'Unbounded', sans-serif; }
+        .t-feed-personalized svg { color: var(--gold); margin-top: 1px; }
+        .t-feed-personalized-copy { display: grid; gap: 4px; }
+        .t-feed-personalized-copy small { color: var(--text-faint); font: inherit; font-size: 11px; }
         .t-refresh-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
         .t-refresh-time { font-size: 11px; color: var(--text-faint); }
         .t-refresh-btn { display: flex; align-items: center; gap: 5px; background: none; border: 1px solid var(--border); color: var(--text-dim); padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 500; cursor: pointer; transition: all .15s; font-family: 'Unbounded', sans-serif; }
@@ -6760,6 +6561,7 @@ function TapApp() {
         .t-avatar { width: 26px; height: 26px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; color: #17170F; font-family: 'Unbounded', sans-serif; }
         .t-avatar img, .t-comment-avatar img, .t-convo-avatar img, .t-thread-peer-avatar img, .t-msg-avatar img, .t-srow-avatar img, .t-board-avatar img, .t-media-avatar img, .t-chat-post-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
         .t-modal-meta-text { font-size: 11.5px; color: var(--text-faint); }
+        .t-post-view-count { display: inline-flex; align-items: center; gap: 4px; color: var(--text-faint); font-size: 11px; white-space: nowrap; }
         .t-modal-meta-author { color: var(--text-dim); font-weight: 600; }
         .t-modal-title { font-size: 18px; font-weight: 700; line-height: 1.35; margin: 0 0 8px; max-width: 560px; overflow-wrap: anywhere; }
         .t-avatar-crop-modal { width: min(92vw, 380px); }
@@ -7904,11 +7706,56 @@ function TapApp() {
   }) : /*#__PURE__*/React.createElement("textarea", {
     placeholder: "Добавьте описание (необязательно)",
     value: composer.body,
+    onChange: e => {
+      const body = e.target.value;
+      setComposer(c => ({
+        ...c,
+        body,
+        summaryEnabled: countNonEmptyPostLines(body) >= 10 ? c.summaryEnabled : false
+      }));
+    }
+  }), /*#__PURE__*/React.createElement("label", {
+    className: "t-autocomplete-toggle" + (postSaving ? " disabled" : "")
+  }, /*#__PURE__*/React.createElement("input", {
+    type: "checkbox",
+    checked: Boolean(composer.autoCompleteEnabled),
+    disabled: postSaving,
     onChange: e => setComposer(c => ({
       ...c,
-      body: e.target.value
+      autoCompleteEnabled: e.target.checked
     }))
-  }), /*#__PURE__*/React.createElement("button", {
+  }), /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement("strong", null, "Автодополнение с ИИ"), /*#__PURE__*/React.createElement("small", null, "После паузы Gemini предложит продолжение текста. Текст будет передан Gemini; вставлять ли подсказку, решаете вы."))), composer.autoCompleteEnabled && (postCompletion.loading || postCompletion.error || postCompletion.text) && /*#__PURE__*/React.createElement("div", {
+    className: "t-autocomplete-panel",
+    "aria-live": "polite"
+  }, postCompletion.loading && /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement("strong", null, "ИИ подбирает продолжение…")), postCompletion.error && /*#__PURE__*/React.createElement("span", {
+    role: "alert"
+  }, "Автодополнение недоступно: ", postCompletion.error), postCompletion.text && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("strong", null, "Вариант продолжения"), /*#__PURE__*/React.createElement("div", {
+    className: "t-autocomplete-suggestion"
+  }, postCompletion.text), /*#__PURE__*/React.createElement("div", {
+    className: "t-autocomplete-actions"
+  }, /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    className: "t-btn-solid",
+    onClick: applyPostCompletion
+  }, "Добавить в пост"), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    className: "t-btn-ghost",
+    onClick: () => setPostCompletion({
+      text: "",
+      loading: false,
+      error: ""
+    })
+  }, "Не использовать")))), /*#__PURE__*/React.createElement("label", {
+    className: "t-summary-toggle" + (countNonEmptyPostLines(composer.body) < 10 ? " disabled" : "")
+  }, /*#__PURE__*/React.createElement("input", {
+    type: "checkbox",
+    checked: Boolean(composer.summaryEnabled),
+    disabled: countNonEmptyPostLines(composer.body) < 10 || postSaving,
+    onChange: e => setComposer(c => ({
+      ...c,
+      summaryEnabled: e.target.checked
+    }))
+  }), /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement("strong", null, "Добавить краткую сводку с ИИ"), /*#__PURE__*/React.createElement("small", null, countNonEmptyPostLines(composer.body) >= 10 ? "Текст будет передан Gemini. Сводка появится в ленте, оригинал останется доступен при открытии поста." : "Доступно для текста от 10 непустых строк."))), /*#__PURE__*/React.createElement("button", {
     type: "button",
     className: "t-btn-ghost t-poll-toggle",
     onClick: () => setComposerPollOpen(open => !open)
@@ -8014,45 +7861,18 @@ function TapApp() {
   }), /*#__PURE__*/React.createElement("button", {
     type: "submit",
     className: "t-btn-solid",
-    disabled: composerPhotoLoading || composer.postStatus !== "draft" && !composer.title.trim() && !stripHtml(composer.body).trim() && !composer.mediaUrl && !composer.photos.length && !composerPollOpen
-  }, composer.postStatus === "draft" ? "Сохранить" : composer.postStatus === "scheduled" ? "Запланировать" : "Опубликовать"))), /*#__PURE__*/React.createElement("div", {
-    className: "t-filter-wrap",
-    ref: filterRef
-  }, /*#__PURE__*/React.createElement("button", {
-    type: "button",
-    className: "t-filter-button" + (filterOpen ? " open" : ""),
-    "aria-haspopup": "menu",
-    "aria-expanded": filterOpen,
-    onClick: () => setFilterOpen(open => !open)
-  }, /*#__PURE__*/React.createElement(Filter, {
+    disabled: postSaving || composerPhotoLoading || composer.postStatus !== "draft" && !composer.title.trim() && !stripHtml(composer.body).trim() && !composer.mediaUrl && !composer.photos.length && !composerPollOpen
+  }, postSaving ? composer.summaryEnabled ? "Создаём сводку…" : "Сохраняем…" : composer.postStatus === "draft" ? "Сохранить" : composer.postStatus === "scheduled" ? "Запланировать" : "Опубликовать"))), /*#__PURE__*/React.createElement("div", {
+    className: "t-feed-personalized"
+  }, /*#__PURE__*/React.createElement(Sparkles, {
     size: 14
-  }), /*#__PURE__*/React.createElement("span", null, SORTS.find(s => s.id === sort)?.label || "Фильтры"), /*#__PURE__*/React.createElement("span", {
-    "aria-hidden": "true"
-  }, "⌄")), filterOpen && /*#__PURE__*/React.createElement("div", {
-    className: "t-filter-popover",
-    role: "menu",
-    "aria-label": "Фильтры ленты"
-  }, SORTS.map(s => {
-    const Icon = s.icon;
-    return /*#__PURE__*/React.createElement("button", {
-      key: s.id,
-      type: "button",
-      role: "menuitem",
-      className: "t-filter-option" + (sort === s.id ? " active" : ""),
-      onClick: () => {
-        setSort(s.id);
-        setFilterOpen(false);
-      }
-    }, /*#__PURE__*/React.createElement(Icon, {
-      size: 14
-    }), /*#__PURE__*/React.createElement("span", null, s.label), /*#__PURE__*/React.createElement("span", {
-      className: "t-filter-check",
-      "aria-hidden": "true"
-    }, "✓"));
-  }))), pagePosts.length === 0 && /*#__PURE__*/React.createElement("div", {
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "t-feed-personalized-copy"
+  }, /*#__PURE__*/React.createElement("span", null, "Лента для вас"), /*#__PURE__*/React.createElement("small", null, "Лайк и дизлайк помогают чаще показывать интересные вам темы."))), pagePosts.length === 0 && /*#__PURE__*/React.createElement("div", {
     className: "t-empty"
   }, "Лента пуста — напишите первый пост"), /*#__PURE__*/React.createElement("div", {
-    className: "t-grid"
+    className: "t-grid",
+    ref: feedGridRef
   }, pagePosts.map(p => renderCard(p))), hasMore && /*#__PURE__*/React.createElement("div", {
     className: "t-scroll-hint"
   }, "Листайте дальше"), !hasMore && filtered.length > 0 && /*#__PURE__*/React.createElement("div", {
@@ -9502,16 +9322,19 @@ function TapApp() {
     className: "t-settings-row-title"
   }, "Язык"), /*#__PURE__*/React.createElement("div", {
     className: "t-settings-row-sub"
-  }, "Немецкий, английский или русский")), /*#__PURE__*/React.createElement("div", {
+  }, "Выберите язык интерфейса")), /*#__PURE__*/React.createElement("div", {
     className: "t-theme-toggle t-language-toggle",
     role: "group",
     "aria-label": "Выбор языка"
-  }, LANGUAGES.map(lang => /*#__PURE__*/React.createElement("button", {
+  }, languageOptions.map(lang => /*#__PURE__*/React.createElement("button", {
     key: lang.id,
     type: "button",
     className: language === lang.id ? "active" : "",
     "aria-pressed": language === lang.id,
-    onClick: () => setLanguage(lang.id)
+    onClick: () => {
+      languageManuallySelected.current = true;
+      setLanguage(lang.id);
+    }
   }, lang.short)))), /*#__PURE__*/React.createElement("div", {
     className: "t-settings-section-title"
   }, "Значки панели"), /*#__PURE__*/React.createElement("div", {
@@ -10359,7 +10182,11 @@ function TapApp() {
   }, /*#__PURE__*/React.createElement("span", {
     className: "t-nick-link",
     onClick: () => openProfile(openPost.authorId)
-  }, openPost.author), " · ", openPost.time), !openPost.isMine && /*#__PURE__*/React.createElement("button", {
+  }, openPost.author), " · ", openPost.time), /*#__PURE__*/React.createElement("span", {
+    className: "t-post-view-count"
+  }, /*#__PURE__*/React.createElement(Eye, {
+    size: 13
+  }), postViewCounts[openPost.id] == null ? "…" : postViewCounts[openPost.id], " просмотров"), !openPost.isMine && /*#__PURE__*/React.createElement("button", {
     className: "t-follow-btn" + (openPost.followed ? " following" : ""),
     onClick: () => toggleFollow(openPost.authorId)
   }, openPost.followed ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Check, {
@@ -10422,7 +10249,9 @@ function TapApp() {
         avatarInitials: openPost.avatarInitials
       }], 0);
     }
-  })), openPost.body && /*#__PURE__*/React.createElement("div", {
+  })), openPost.summary && /*#__PURE__*/React.createElement("div", {
+    className: "t-modal-summary"
+  }, /*#__PURE__*/React.createElement("strong", null, "Краткое содержание"), openPost.summary), openPost.body && /*#__PURE__*/React.createElement("div", {
     className: "t-modal-body",
     dangerouslySetInnerHTML: {
       __html: bodyContent(openPost.body)

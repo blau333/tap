@@ -1,0 +1,5 @@
+[
+  { "id": "de", "label": "Deutsch", "short": "DE" },
+  { "id": "en", "label": "English", "short": "EN" },
+  { "id": "ru", "label": "Русский", "short": "RU" }
+]

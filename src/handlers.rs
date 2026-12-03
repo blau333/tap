@@ -281,6 +281,7 @@ pub struct RegisterForm {
     pub email: String,
     pub password: String,
     pub password_confirm: String,
+    pub language: Option<String>,
 }
 
 /// Turns a full name into avatar initials, e.g. "Анна Ким" -> "АК".
@@ -434,7 +435,8 @@ pub async fn register_submit(
         Ok(_) => {
             let origin = request_origin(&headers);
             let url = format!("http://{origin}/verify?token={token}");
-            tokio::spawn(send_verification_email(email.clone(), url));
+            let language = verification_email_language(form.language.as_deref()).to_string();
+            tokio::spawn(send_verification_email(email.clone(), url, language));
             Redirect::to(&format!("/verify-sent?email={}", encode_query(&email))).into_response()
         }
         Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
@@ -504,10 +506,18 @@ fn encode_query(s: &str) -> String {
 
 /// Sends the confirmation email via SMTP when configured; otherwise the
 /// link is printed to the log so the flow stays testable locally.
-async fn send_verification_email(email: String, url: String) {
+fn verification_email_language(language: Option<&str>) -> &'static str {
+    match language {
+        Some("de") => "de",
+        Some("en") => "en",
+        _ => "ru",
+    }
+}
+
+async fn send_verification_email(email: String, url: String, language: String) {
     match crate::mail::config_from_env() {
         Some(config) => {
-            if let Err(err) = crate::mail::send_verification(&email, &url, &config).await {
+            if let Err(err) = crate::mail::send_verification(&email, &url, &config, &language).await {
                 tracing::warn!("не удалось отправить письмо на {email}: {err}");
                 tracing::warn!("ссылка для подтверждения: {url}");
             }
@@ -650,6 +660,7 @@ pub async fn verify_link(
 #[derive(Debug, Deserialize)]
 pub struct ResendForm {
     pub email: String,
+    pub language: Option<String>,
 }
 
 pub async fn resend_verification(
@@ -688,7 +699,8 @@ pub async fn resend_verification(
 
     let origin = request_origin(&headers);
     let url = format!("http://{origin}/verify?token={token}");
-    tokio::spawn(send_verification_email(email.clone(), url));
+    let language = verification_email_language(form.language.as_deref()).to_string();
+    tokio::spawn(send_verification_email(email.clone(), url, language));
 
     Redirect::to(&format!("/verify-sent?email={}", encode_query(&email))).into_response()
 }

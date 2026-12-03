@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS posts (
     icon_key    VARCHAR(32) NOT NULL,
     title       VARCHAR(160) NOT NULL DEFAULT '',
     body        TEXT NOT NULL,
+    summary     TEXT NOT NULL DEFAULT '',
     media_url   MEDIUMTEXT NOT NULL DEFAULT '',
     media_type  VARCHAR(8) NOT NULL DEFAULT '',
     likes       INT NOT NULL DEFAULT 0,
@@ -113,6 +114,16 @@ CREATE TABLE IF NOT EXISTS posts (
     FULLTEXT KEY ft_posts_title_body (title, body),
     KEY idx_posts_poll_id (poll_id),
     CONSTRAINT fk_posts_user FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS post_views (
+    post_id     BIGINT NOT NULL,
+    user_id     BIGINT NOT NULL,
+    viewed_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (post_id, user_id),
+    KEY idx_post_views_user_id (user_id),
+    CONSTRAINT fk_post_views_post FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
+    CONSTRAINT fk_post_views_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS conversations (
@@ -446,6 +457,7 @@ async fn migrate(pool: &MySqlPool) -> anyhow::Result<()> {
     }
 
     ensure_column(pool, "posts", "title", "title VARCHAR(160) NOT NULL DEFAULT '' AFTER icon_key").await?;
+    ensure_column(pool, "posts", "summary", "summary TEXT NOT NULL DEFAULT '' AFTER body").await?;
     ensure_column(pool, "posts", "media_url", "media_url MEDIUMTEXT NOT NULL DEFAULT '' AFTER body").await?;
     ensure_column(pool, "posts", "media_type", "media_type VARCHAR(8) NOT NULL DEFAULT '' AFTER media_url").await?;
     sqlx::query("ALTER TABLE posts MODIFY COLUMN media_url MEDIUMTEXT NOT NULL DEFAULT ''")
