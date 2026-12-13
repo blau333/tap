@@ -8,6 +8,7 @@ use rand::Rng;
 use sqlx::MySqlPool;
 
 pub const SESSION_COOKIE: &str = "kolo_session";
+const LOGIN_CHALLENGE_COOKIE: &str = "kolo_login_challenge";
 const SESSION_TTL_DAYS: i64 = 30;
 const SESSION_TTL_SECONDS: i64 = SESSION_TTL_DAYS * 86400;
 
@@ -66,6 +67,38 @@ pub fn session_cookie(token: &str) -> HeaderValue {
 pub fn clear_session_cookie() -> HeaderValue {
     HeaderValue::from_str(&format!("{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"))
         .unwrap()
+}
+
+pub fn login_challenge_token_from_headers(headers: &HeaderMap) -> Option<String> {
+    let cookie = headers.get(COOKIE)?.to_str().ok()?;
+    cookie.split(';').find_map(|part| {
+        let (name, value) = part.trim().split_once('=')?;
+        (name.trim() == LOGIN_CHALLENGE_COOKIE).then(|| value.trim().to_string())
+    })
+}
+
+pub fn login_challenge_cookie(token: &str, headers: &HeaderMap) -> HeaderValue {
+    let secure = headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .map_or(false, |value| value.eq_ignore_ascii_case("https"));
+    let secure_flag = if secure { "; Secure" } else { "" };
+    HeaderValue::from_str(&format!(
+        "{LOGIN_CHALLENGE_COOKIE}={token}; Path=/login/2fa; HttpOnly; SameSite=Strict; Max-Age=300{secure_flag}"
+    ))
+    .unwrap()
+}
+
+pub fn clear_login_challenge_cookie(headers: &HeaderMap) -> HeaderValue {
+    let secure = headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .map_or(false, |value| value.eq_ignore_ascii_case("https"));
+    let secure_flag = if secure { "; Secure" } else { "" };
+    HeaderValue::from_str(&format!(
+        "{LOGIN_CHALLENGE_COOKIE}=; Path=/login/2fa; HttpOnly; SameSite=Strict; Max-Age=0{secure_flag}"
+    ))
+    .unwrap()
 }
 
 /// Name of the cookie that stores the list of "added" account session tokens

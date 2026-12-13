@@ -17,6 +17,9 @@ pub async fn init(database_url: &str) -> anyhow::Result<MySqlPool> {
     sqlx::query("DELETE FROM sessions WHERE expires_at < NOW()")
         .execute(&pool)
         .await?;
+    sqlx::query("DELETE FROM login_challenges WHERE expires_at < NOW() OR attempts >= 5")
+        .execute(&pool)
+        .await?;
 
     Ok(pool)
 }
@@ -36,6 +39,13 @@ CREATE TABLE IF NOT EXISTS users (
     verify_token    VARCHAR(64) NOT NULL DEFAULT '',
     verify_expires_at DATETIME NULL DEFAULT NULL,
     last_seen       DATETIME NULL DEFAULT NULL,
+    totp_enabled    TINYINT NOT NULL DEFAULT 0,
+    totp_secret     TEXT NULL,
+    totp_pending_secret TEXT NULL,
+    totp_pending_expires_at DATETIME NULL,
+    totp_last_step  BIGINT NULL,
+    totp_failed_attempts INT UNSIGNED NOT NULL DEFAULT 0,
+    totp_locked_until DATETIME NULL,
     FULLTEXT KEY ft_users_name_handle (name, handle)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -45,6 +55,23 @@ CREATE TABLE IF NOT EXISTS sessions (
     created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     expires_at  TIMESTAMP NOT NULL,
     CONSTRAINT fk_sessions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS login_challenges (
+    token_hash CHAR(64) PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    expires_at DATETIME NOT NULL,
+    attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    KEY idx_login_challenges_expires (expires_at),
+    CONSTRAINT fk_login_challenges_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS totp_recovery_codes (
+    user_id BIGINT NOT NULL,
+    code_hash CHAR(64) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, code_hash),
+    CONSTRAINT fk_totp_recovery_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS communities (
@@ -491,6 +518,13 @@ async fn migrate(pool: &MySqlPool) -> anyhow::Result<()> {
 
     // Presence: last time the user was active on the app.
     ensure_column(pool, "users", "last_seen", "last_seen DATETIME NULL DEFAULT NULL AFTER verify_expires_at").await?;
+    ensure_column(pool, "users", "totp_enabled", "totp_enabled TINYINT NOT NULL DEFAULT 0 AFTER last_seen").await?;
+    ensure_column(pool, "users", "totp_secret", "totp_secret TEXT NULL AFTER totp_enabled").await?;
+    ensure_column(pool, "users", "totp_pending_secret", "totp_pending_secret TEXT NULL AFTER totp_secret").await?;
+    ensure_column(pool, "users", "totp_pending_expires_at", "totp_pending_expires_at DATETIME NULL AFTER totp_pending_secret").await?;
+    ensure_column(pool, "users", "totp_last_step", "totp_last_step BIGINT NULL AFTER totp_pending_expires_at").await?;
+    ensure_column(pool, "users", "totp_failed_attempts", "totp_failed_attempts INT UNSIGNED NOT NULL DEFAULT 0 AFTER totp_last_step").await?;
+    ensure_column(pool, "users", "totp_locked_until", "totp_locked_until DATETIME NULL AFTER totp_failed_attempts").await?;
 
     // Pages seeded before interests existed get their topic retroactively.
     sqlx::query("UPDATE communities SET interest = 'Технологии' WHERE name = 'Код и кофе' AND interest = ''").execute(pool).await?;

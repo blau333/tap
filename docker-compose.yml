@@ -8,8 +8,6 @@ services:
       MARIADB_USER: kolo
       MARIADB_PASSWORD: kolo
       MARIADB_ROOT_PASSWORD: kolo_root
-    ports:
-      - "3306:3306"
     volumes:
       - kolo_db_data:/var/lib/mysql
     healthcheck:
@@ -39,9 +37,12 @@ services:
       # its internal CA); for a public domain both must match the real origin.
       WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-localhost}
       WEBAUTHN_RP_ORIGIN: ${WEBAUTHN_RP_ORIGIN:-https://localhost}
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:-}
+      ADMIN_USER_ID: ${ADMIN_USER_ID:-}
+      TRUST_PROXY: "true"
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
 
   caddy:
     image: caddy:2

@@ -73,13 +73,21 @@ pub async fn send_verification(
     language: &str,
 ) -> anyhow::Result<()> {
     let (subject, body) = verification_email_content(language, url);
+    send_text_email(email, subject, &body, config).await
+}
 
+async fn send_text_email(
+    email: &str,
+    subject: &str,
+    body: &str,
+    config: &SmtpConfig,
+) -> anyhow::Result<()> {
     let message = Message::builder()
         .from(config.from.parse::<Mailbox>()?)
         .to(email.parse::<Mailbox>()?)
         .subject(subject)
         .header(ContentType::TEXT_PLAIN)
-        .body(body)?;
+        .body(body.to_string())?;
 
     let tls_params = TlsParameters::new(config.host.clone())?;
     let tls = match config.tls_mode.as_str() {
@@ -97,12 +105,9 @@ pub async fn send_verification(
 
     let mailer = builder.build();
     match tokio::time::timeout(std::time::Duration::from_secs(15), mailer.send(message)).await {
-        Ok(Ok(_)) => {
-            tracing::info!("отправлено письмо с подтверждением на {email}");
-            Ok(())
-        }
+        Ok(Ok(_)) => Ok(()),
         Ok(Err(err)) => Err(anyhow::anyhow!("SMTP: {err}")),
-        Err(_) => Err(anyhow::anyhow!("таймаут отправки письма на {email}")),
+        Err(_) => Err(anyhow::anyhow!("SMTP send timed out")),
     }
 }
 

@@ -18,10 +18,7 @@ use crate::models::User;
 /// unauthenticated visitors are redirected to the login page.
 pub async fn app_page(auth: AuthUser) -> impl IntoResponse {
     let _ = auth.user_id();
-    match tokio::fs::read_to_string("static/tap.html").await {
-        Ok(html) => Html(html).into_response(),
-        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("tap.html: {err}")).into_response(),
-    }
+    Html(include_str!("../templates/chat.html")).into_response()
 }
 
 pub async fn not_found() -> impl IntoResponse {
@@ -61,6 +58,17 @@ pub struct LoginForm {
     pub password: String,
 }
 
+#[derive(Template)]
+#[template(path = "totp_login.html")]
+pub struct TotpLoginTemplate {
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TotpLoginForm {
+    pub code: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct LoginQuery {
     pub add: Option<String>,
@@ -78,19 +86,62 @@ pub async fn login_submit(
         return LoginTemplate { error: Some("Введите email и пароль.".into()), email }.into_response();
     }
 
-    let user: Option<User> = sqlx::query_as::<_, User>(
-        "SELECT id, password_hash FROM users WHERE email = ?",
-    )
-    .bind(&email)
-    .fetch_optional(&pool)
-    .await
-    .ok()
-    .flatten();
+    let user: Option<User> =
+        match sqlx::query_as::<_, User>(
+            "SELECT id, password_hash, totp_enabled FROM users WHERE email = ?",
+        )
+            .bind(&email)
+            .fetch_optional(&pool)
+            .await
+        {
+            Ok(user) => user,
+            Err(error) => {
+                tracing::error!(%error, "Failed to look up login account");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Не удалось войти. Попробуйте позже.",
+                )
+                    .into_response();
+            }
+        };
 
     match user {
         Some(user) => {
             if user.password_hash != hash_password(&form.password) {
                 return LoginTemplate { error: Some("Неверный пароль.".into()), email }.into_response();
+            }
+            if user.totp_enabled {
+                let challenge = generate_token();
+                let challenge_hash = format!("{:x}", Sha256::digest(challenge.as_bytes()));
+                let result = async {
+                    sqlx::query("DELETE FROM login_challenges WHERE user_id = ?")
+                        .bind(user.id)
+                        .execute(&pool)
+                        .await?;
+                    sqlx::query(
+                        "INSERT INTO login_challenges (token_hash, user_id, expires_at)
+                         VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 5 MINUTE))",
+                    )
+                    .bind(challenge_hash)
+                    .bind(user.id)
+                    .execute(&pool)
+                    .await
+                }
+                .await;
+                if let Err(error) = result {
+                    tracing::error!(%error, "Failed to create two-factor login challenge");
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Не удалось начать проверку 2FA. Попробуйте позже.",
+                    )
+                        .into_response();
+                }
+                let mut response = Redirect::to("/login/2fa").into_response();
+                response.headers_mut().insert(
+                    SET_COOKIE,
+                    auth::login_challenge_cookie(&challenge, &headers),
+                );
+                return response;
             }
             match auth::create_session(&pool, user.id).await {
                 Ok(token) => {
@@ -108,6 +159,365 @@ pub async fn login_submit(
         }
         None => {
             LoginTemplate { error: Some("Аккаунт с таким email не найден.".into()), email }
+                .into_response()
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "forgot_password.html")]
+pub struct ForgotPasswordTemplate {
+    pub email: String,
+    pub error: Option<String>,
+    pub success: bool,
+}
+
+pub async fn forgot_password_page() -> impl IntoResponse {
+    ForgotPasswordTemplate {
+        email: String::new(),
+        error: None,
+        success: false,
+    }
+    .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ForgotPasswordForm {
+    pub email: String,
+    pub code: String,
+    pub password: String,
+    pub password_confirm: String,
+}
+
+pub async fn forgot_password_submit(
+    State(pool): State<MySqlPool>,
+    Form(form): Form<ForgotPasswordForm>,
+) -> impl IntoResponse {
+    let email = form.email.trim().to_lowercase();
+    if email.len() > 120 || !email.contains('@') {
+        return ForgotPasswordTemplate {
+            email,
+            error: Some(
+                "Не удалось восстановить пароль. Проверьте email и код 2FA. Если 2FA не подключена или коды утеряны, обратитесь к администратору.".to_string(),
+            ),
+            success: false,
+        }
+        .into_response();
+    }
+    if form.password.chars().count() < 8 || form.password.chars().count() > 120 {
+        return ForgotPasswordTemplate {
+            email,
+            error: Some("Пароль должен содержать от 8 до 120 символов.".to_string()),
+            success: false,
+        }
+        .into_response();
+    }
+    if form.password != form.password_confirm {
+        return ForgotPasswordTemplate {
+            email,
+            error: Some("Пароли не совпадают.".to_string()),
+            success: false,
+        }
+        .into_response();
+    }
+
+    let password_hash = hash_password(&form.password);
+    let result = async {
+        let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
+        let user_id: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM users
+             WHERE email = ? AND email_verified = 1 AND totp_enabled = 1
+             ORDER BY id LIMIT 1
+             FOR UPDATE",
+        )
+        .bind(&email)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|error| error.to_string())?;
+        let Some(user_id) = user_id else {
+            return Ok::<bool, String>(false);
+        };
+
+        let valid_code =
+            crate::security::validate_login_code_in_transaction(&mut tx, user_id, form.code.trim())
+                .await?;
+        if !valid_code {
+            sqlx::query(
+                "UPDATE users
+                 SET totp_locked_until = IF(totp_failed_attempts >= 4,
+                         DATE_ADD(NOW(), INTERVAL 5 MINUTE), totp_locked_until),
+                     totp_failed_attempts = totp_failed_attempts + 1
+                 WHERE id = ? AND totp_enabled = 1
+                   AND (totp_locked_until IS NULL OR totp_locked_until <= NOW())",
+            )
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| error.to_string())?;
+            tx.commit().await.map_err(|error| error.to_string())?;
+            return Ok(false);
+        }
+
+        let updated =
+            sqlx::query("UPDATE users SET password_hash = ? WHERE id = ? AND email_verified = 1")
+                .bind(&password_hash)
+                .bind(user_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|error| error.to_string())?;
+        if updated.rows_affected() != 1 {
+            return Ok(false);
+        }
+        sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| error.to_string())?;
+        sqlx::query("DELETE FROM login_challenges WHERE user_id = ?")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| error.to_string())?;
+
+        tx.commit().await.map_err(|error| error.to_string())?;
+        Ok(true)
+    }
+    .await;
+
+    match result {
+        Ok(true) => ForgotPasswordTemplate {
+            email: String::new(),
+            error: None,
+            success: true,
+        }
+        .into_response(),
+        Ok(false) => ForgotPasswordTemplate {
+            email,
+            error: Some(
+                "Не удалось восстановить пароль. Проверьте email и код 2FA. Если 2FA не подключена или коды утеряны, обратитесь к администратору.".to_string(),
+            ),
+            success: false,
+        }
+        .into_response(),
+        Err(error) => {
+            tracing::error!(%error, "Failed to reset password using two-factor authentication");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Не удалось выполнить запрос. Попробуйте позже.",
+            )
+                .into_response()
+        }
+    }
+}
+
+pub async fn login_2fa_page(
+    State(pool): State<MySqlPool>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let Some(token) = auth::login_challenge_token_from_headers(&headers) else {
+        return Redirect::to("/login").into_response();
+    };
+    let challenge_hash = format!("{:x}", Sha256::digest(token.as_bytes()));
+    let valid: Result<Option<i64>, _> = sqlx::query_scalar(
+        "SELECT user_id FROM login_challenges
+         WHERE token_hash = ? AND expires_at > NOW() AND attempts < 5",
+    )
+    .bind(challenge_hash)
+    .fetch_optional(&pool)
+    .await;
+    match valid {
+        Ok(Some(_)) => TotpLoginTemplate {
+            error: None,
+        }
+        .into_response(),
+        Ok(None) => Redirect::to("/login").into_response(),
+        Err(error) => {
+            tracing::error!(%error, "Failed to check two-factor login challenge");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Не удалось проверить запрос входа.",
+            )
+                .into_response()
+        }
+    }
+}
+
+pub async fn login_2fa_submit(
+    State(pool): State<MySqlPool>,
+    headers: HeaderMap,
+    Form(form): Form<TotpLoginForm>,
+) -> impl IntoResponse {
+    let Some(token) = auth::login_challenge_token_from_headers(&headers) else {
+        return Redirect::to("/login").into_response();
+    };
+    let challenge_hash = format!("{:x}", Sha256::digest(token.as_bytes()));
+    let challenge: Result<Option<i64>, _> = sqlx::query_scalar(
+        "SELECT user_id FROM login_challenges
+         WHERE token_hash = ? AND expires_at > NOW() AND attempts < 5",
+    )
+    .bind(&challenge_hash)
+    .fetch_optional(&pool)
+    .await;
+    let user_id = match challenge {
+        Ok(Some(user_id)) => user_id,
+        Ok(None) => {
+            let mut response = Redirect::to("/login").into_response();
+            response.headers_mut().insert(
+                SET_COOKIE,
+                auth::clear_login_challenge_cookie(&headers),
+            );
+            return response;
+        }
+        Err(error) => {
+            tracing::error!(%error, "Failed to load two-factor login challenge");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Не удалось проверить запрос входа.",
+            )
+                .into_response();
+        }
+    };
+
+    let valid = match crate::security::validate_login_code(&pool, user_id, form.code.trim()).await {
+        Ok(valid) => valid,
+        Err(error) => {
+            tracing::error!(reason = %error, "Failed to validate two-factor login code");
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Не удалось проверить код 2FA. Попробуйте позже.",
+            )
+                .into_response();
+        }
+    };
+    if !valid {
+        if let Err(error) = sqlx::query(
+            "UPDATE users
+             SET totp_locked_until = IF(totp_failed_attempts >= 4,
+                     DATE_ADD(NOW(), INTERVAL 5 MINUTE), totp_locked_until),
+                 totp_failed_attempts = totp_failed_attempts + 1
+             WHERE id = ? AND totp_enabled = 1
+               AND (totp_locked_until IS NULL OR totp_locked_until <= NOW())",
+        )
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        {
+            tracing::error!(%error, "Failed to record invalid two-factor code");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Не удалось проверить код.",
+            )
+                .into_response();
+        }
+        let updated = sqlx::query(
+            "UPDATE login_challenges SET attempts = attempts + 1
+             WHERE token_hash = ? AND expires_at > NOW() AND attempts < 5",
+        )
+        .bind(&challenge_hash)
+        .execute(&pool)
+        .await;
+        if let Err(error) = updated {
+            tracing::error!(%error, "Failed to record invalid two-factor code");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Не удалось проверить код.",
+            )
+                .into_response();
+        }
+        let attempts: Option<u8> =
+            match sqlx::query_scalar("SELECT attempts FROM login_challenges WHERE token_hash = ?")
+                .bind(&challenge_hash)
+                .fetch_optional(&pool)
+                .await
+            {
+                Ok(attempts) => attempts,
+                Err(error) => {
+                    tracing::error!(%error, "Failed to check two-factor attempt count");
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Не удалось проверить код.",
+                    )
+                        .into_response();
+                }
+            };
+        let expired = attempts.map_or(true, |attempts| attempts >= 5);
+        if expired {
+            if let Err(error) = sqlx::query("DELETE FROM login_challenges WHERE token_hash = ?")
+                .bind(&challenge_hash)
+                .execute(&pool)
+                .await
+            {
+                tracing::error!(%error, "Failed to expire two-factor login challenge");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Не удалось завершить проверку.",
+                )
+                    .into_response();
+            }
+        }
+        if expired {
+            let mut response = Redirect::to("/login").into_response();
+            response.headers_mut().insert(
+                SET_COOKIE,
+                auth::clear_login_challenge_cookie(&headers),
+            );
+            return response;
+        }
+        let response = TotpLoginTemplate {
+            error: Some(
+                "Неверный код. Проверьте приложение или используйте код восстановления.".into(),
+            ),
+        }
+        .into_response();
+        return response;
+    }
+
+    let deleted = sqlx::query(
+        "DELETE FROM login_challenges
+         WHERE token_hash = ? AND user_id = ? AND expires_at > NOW() AND attempts < 5",
+    )
+    .bind(&challenge_hash)
+    .bind(user_id)
+    .execute(&pool)
+    .await;
+    match deleted {
+        Ok(result) if result.rows_affected() == 1 => {}
+        Ok(_) => return Redirect::to("/login").into_response(),
+        Err(error) => {
+            tracing::error!(%error, "Failed to consume two-factor login challenge");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Не удалось завершить проверку входа.",
+            )
+                .into_response();
+        }
+    }
+
+    match auth::create_session(&pool, user_id).await {
+        Ok(token) => {
+            let mut accounts = auth::read_accounts(&headers);
+            if !accounts.contains(&token) {
+                accounts.push(token.clone());
+            }
+            let mut response = Redirect::to("/app").into_response();
+            response
+                .headers_mut()
+                .insert(SET_COOKIE, auth::session_cookie(&token));
+            response
+                .headers_mut()
+                .append(SET_COOKIE, auth::accounts_cookie(&accounts));
+            response.headers_mut().append(
+                SET_COOKIE,
+                auth::clear_login_challenge_cookie(&headers),
+            );
+            response
+        }
+        Err(error) => {
+            tracing::error!(%error, "Failed to create session after two-factor login");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Не удалось завершить вход.",
+            )
                 .into_response()
         }
     }
@@ -303,7 +713,7 @@ fn initials_from_name(name: &str) -> String {
 /// Simple SHA-256 hash so we never store passwords in plain text.
 /// For a production system, use a proper password hashing algorithm
 /// with per-user salt, such as argon2.
-fn hash_password(password: &str) -> String {
+pub(crate) fn hash_password(password: &str) -> String {
     let digest = Sha256::digest(password.as_bytes());
     format!("{digest:x}")
 }
@@ -601,8 +1011,8 @@ pub async fn verify_link(
         .into_response();
     };
 
-    let row: Option<(i64, Option<NaiveDateTime>)> = sqlx::query_as(
-        "SELECT id, verify_expires_at FROM users WHERE verify_token = ?",
+    let row: Option<(i64, Option<NaiveDateTime>, bool)> = sqlx::query_as(
+        "SELECT id, verify_expires_at, totp_enabled FROM users WHERE verify_token = ?",
     )
     .bind(&token)
     .fetch_optional(&pool)
@@ -610,7 +1020,7 @@ pub async fn verify_link(
     .ok()
     .flatten();
 
-    let Some((user_id, expires)) = row else {
+    let Some((user_id, expires, totp_enabled)) = row else {
         return VerifyErrorTemplate {
             detail: "Ссылка недействительна — возможно, она уже была использована или изменена."
                 .to_string(),
@@ -640,6 +1050,7 @@ pub async fn verify_link(
     .await;
 
     match update {
+        Ok(_) if totp_enabled => Redirect::to("/login").into_response(),
         Ok(_) => match auth::create_session(&pool, user_id).await {
             Ok(token) => {
                 let mut accounts = auth::read_accounts(&headers);

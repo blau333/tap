@@ -108,6 +108,12 @@ const Plus = makeIcon(
     <path d="M12 5v14" />
   </React.Fragment>
 );
+const PollIcon = makeIcon(
+  <React.Fragment>
+    <path d="M4 19V5M4 19h16" />
+    <path d="M8 16v-5M12 16V7M16 16v-3" />
+  </React.Fragment>
+);
 const X = makeIcon(
   <React.Fragment>
     <path d="M18 6 6 18" />
@@ -399,6 +405,11 @@ function mediaFileDataUrl(dataUrl, mime) {
 function safeAttachmentHref(url) {
   const value = safeStr(url);
   return /^(?:https?:\/\/|\/(?!\/)|data:[a-z0-9.+-]+\/[a-z0-9.+-]+;base64,)/i.test(value) ? value : "";
+}
+function linksFromText(text) {
+  return Array.from(new Set((safeStr(text).match(/https?:\/\/[^\s<>"']+/gi) || [])
+    .map((link) => link.replace(/[),.!?;:]+$/, ""))
+    .filter((link) => /^https?:\/\//i.test(link))));
 }
 function mediaSizeBytes(url) {
   const value = safeStr(url);
@@ -715,6 +726,16 @@ function translateUiText(value, lang) {
     const geminiRequestError = trimmed.match(/^Не удалось обратиться к Gemini: (.+)$/);
     const geminiResponseError = trimmed.match(/^Не удалось прочитать ответ Gemini: (.+)$/);
     const geminiActionError = trimmed.match(/^Не удалось разобрать действие Gemini: (.+)$/);
+    const chatOrganizationError = trimmed.match(/^Не удалось распределить чаты: (.+)$/);
+    const chatOrganizationParseError = trimmed.match(/^Не удалось разобрать распределение чатов: (.+)$/);
+    const chatOrganizationProviderError = trimmed.match(/^Gemini не смогла распределить чаты \(HTTP (\d+)\)$/);
+    const geminiProviderError = trimmed.match(/^Gemini отклонила запрос \(HTTP (\d+)\)$/);
+    const summaryRequestError = trimmed.match(/^Не удалось создать ИИ-сводку: (.+)$/);
+    const summaryProviderError = trimmed.match(/^Gemini не смогла создать сводку \(HTTP (\d+)\)$/);
+    const summaryResponseError = trimmed.match(/^Не удалось прочитать сводку Gemini: (.+)$/);
+    const completionRequestError = trimmed.match(/^Не удалось получить продолжение поста: (.+)$/);
+    const completionProviderError = trimmed.match(/^Gemini не смогла предложить продолжение \(HTTP (\d+)\)$/);
+    const completionResponseError = trimmed.match(/^Не удалось прочитать продолжение Gemini: (.+)$/);
     if (copied) translated = (lang === "de" ? "Link kopiert: " : "Link copied: ") + copied[1];
     else if (updated) translated = (lang === "de" ? "Aktualisiert " : "Updated ") + updated[1];
     else if (loadError) translated = (lang === "de" ? "Ladefehler: " : "Loading error: ") + loadError[1];
@@ -732,6 +753,16 @@ function translateUiText(value, lang) {
     else if (geminiRequestError) translated = (lang === "de" ? "Anfrage an Gemini fehlgeschlagen: " : "Gemini request failed: ") + geminiRequestError[1];
     else if (geminiResponseError) translated = (lang === "de" ? "Gemini-Antwort konnte nicht gelesen werden: " : "Could not read Gemini response: ") + geminiResponseError[1];
     else if (geminiActionError) translated = (lang === "de" ? "Gemini-Aktion konnte nicht verarbeitet werden: " : "Could not parse Gemini action: ") + geminiActionError[1];
+    else if (chatOrganizationError) translated = (lang === "de" ? "Chats konnten nicht sortiert werden: " : "Could not organize chats: ") + chatOrganizationError[1];
+    else if (chatOrganizationParseError) translated = (lang === "de" ? "Chatverteilung konnte nicht gelesen werden: " : "Could not parse chat organization: ") + chatOrganizationParseError[1];
+    else if (chatOrganizationProviderError) translated = (lang === "de" ? "Gemini konnte Chats nicht sortieren (HTTP " : "Gemini could not organize chats (HTTP ") + chatOrganizationProviderError[1] + ")";
+    else if (geminiProviderError) translated = (lang === "de" ? "Gemini hat die Anfrage abgelehnt (HTTP " : "Gemini rejected the request (HTTP ") + geminiProviderError[1] + ")";
+    else if (summaryRequestError) translated = (lang === "de" ? "KI-Zusammenfassung konnte nicht erstellt werden: " : "Could not create AI summary: ") + summaryRequestError[1];
+    else if (summaryProviderError) translated = (lang === "de" ? "Gemini konnte keine Zusammenfassung erstellen (HTTP " : "Gemini could not create a summary (HTTP ") + summaryProviderError[1] + ")";
+    else if (summaryResponseError) translated = (lang === "de" ? "Gemini-Zusammenfassung konnte nicht gelesen werden: " : "Could not read Gemini summary: ") + summaryResponseError[1];
+    else if (completionRequestError) translated = (lang === "de" ? "Beitragsfortsetzung konnte nicht abgerufen werden: " : "Could not get post continuation: ") + completionRequestError[1];
+    else if (completionProviderError) translated = (lang === "de" ? "Gemini konnte keine Fortsetzung vorschlagen (HTTP " : "Gemini could not suggest a continuation (HTTP ") + completionProviderError[1] + ")";
+    else if (completionResponseError) translated = (lang === "de" ? "Gemini-Fortsetzung konnte nicht gelesen werden: " : "Could not read Gemini continuation: ") + completionResponseError[1];
   }
   return translated ? leading + translated + trailing : text;
 }
@@ -862,8 +893,9 @@ function TapApp() {
       ? initialLanguagePreference
       : detectBrowserLanguage(LANGUAGES.map((entry) => entry.id));
   });
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState("interface");
+  const securityRoute = window.location.pathname === "/security" || window.location.pathname === "/2fa";
+  const [settingsOpen, setSettingsOpen] = useState(securityRoute);
+  const [settingsTab, setSettingsTab] = useState(securityRoute ? "security" : "interface");
   const [tabDir, setTabDir] = useState(1);
   function switchSettingsTab(id) {
     const order = ["interface", "appearance", "privacy", "security", "account"];
@@ -878,6 +910,15 @@ function TapApp() {
   const [accounts, setAccounts] = useState([]);
   const [passkeysOpen, setPasskeysOpen] = useState(false);
   const [passkeys, setPasskeys] = useState([]);
+  const [totpEnabled, setTotpEnabled] = useState(false);
+  const [totpStatusLoaded, setTotpStatusLoaded] = useState(false);
+  const [totpSetupOpen, setTotpSetupOpen] = useState(window.location.pathname === "/2fa");
+  const [totpSetup, setTotpSetup] = useState(null);
+  const [totpPassword, setTotpPassword] = useState("");
+  const [totpCode, setTotpCode] = useState("");
+  const [totpBusy, setTotpBusy] = useState(false);
+  const [totpError, setTotpError] = useState("");
+  const [recoveryCodes, setRecoveryCodes] = useState([]);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteReason, setDeleteReason] = useState("");
   const [deleteFinalOpen, setDeleteFinalOpen] = useState(false);
@@ -927,7 +968,7 @@ function TapApp() {
   const voteEncouragementShownRef = useRef(false);
   const viewedFeedPostsRef = useRef(new Set());
   const feedGridRef = useRef(null);
-  const [tab, setTab] = useState("home");
+  const [tab, setTab] = useState(window.location.pathname === "/messages" ? "messages" : "home");
   const [query, setQuery] = useState("");
   const [searchUsers, setSearchUsers] = useState([]);
   const [searchPosts, setSearchPosts] = useState([]);
@@ -1089,6 +1130,7 @@ function TapApp() {
   const [postSaving, setPostSaving] = useState(false);
   const [postCompletion, setPostCompletion] = useState({ text: "", loading: false, error: "" });
   const postCompletionRequestRef = useRef(0);
+  const [composerMenu, setComposerMenu] = useState("");
   const [composerPollOpen, setComposerPollOpen] = useState(false);
   const postPollRef = useRef(null);
   const composerEditorRef = useRef(null);
@@ -1166,9 +1208,17 @@ function TapApp() {
   }
 
   const [conversations, setConversations] = useState([]);
+  const [chatFolderState, setChatFolderState] = useState({ userId: null, folders: [], assignments: {} });
+  const [selectedChatFolder, setSelectedChatFolder] = useState("");
+  const [organizingChats, setOrganizingChats] = useState(false);
   const [openConvoId, setOpenConvoId] = useState(null);
   const [chatPollOpen, setChatPollOpen] = useState(false);
   const chatPollRef = useRef(null);
+  const [chatActionsOpen, setChatActionsOpen] = useState(false);
+  const chatActionsRef = useRef(null);
+  const [chatListActionsOpen, setChatListActionsOpen] = useState(false);
+  const chatListActionsRef = useRef(null);
+  const chatMediaInputRef = useRef(null);
   // Unsent message drafts are kept per conversation (id → text) and persisted
   // to localStorage, so switching chats or reloading never loses typing.
   const [msgDrafts, setMsgDrafts] = useState({});
@@ -1178,11 +1228,20 @@ function TapApp() {
   const typingSentAt = useRef(0);
   const [reactionPicker, setReactionPicker] = useState(null);
   const [showNewMsg, setShowNewMsg] = useState(false);
+  const [showDevInbox, setShowDevInbox] = useState(false);
+  const [chatSearch, setChatSearch] = useState("");
   const [groupCreateOpen, setGroupCreateOpen] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [groupSelected, setGroupSelected] = useState([]);
   const [groupQuery, setGroupQuery] = useState("");
   const [groupCreating, setGroupCreating] = useState(false);
+  const [groupInfoOpen, setGroupInfoOpen] = useState(false);
+  const [dmInfoOpen, setDmInfoOpen] = useState(false);
+  const [groupInfoTitle, setGroupInfoTitle] = useState("");
+  const [groupInviteQuery, setGroupInviteQuery] = useState("");
+  const [groupInviteSelected, setGroupInviteSelected] = useState([]);
+  const [groupManageBusy, setGroupManageBusy] = useState(false);
+  const [groupManageAction, setGroupManageAction] = useState("");
   const [userList, setUserList] = useState([]);
   // Post currently being shared to a chat: non-null opens the picker modal.
   const [sharePostId, setSharePostId] = useState(null);
@@ -1210,6 +1269,32 @@ function TapApp() {
   const [reportBusy, setReportBusy] = useState(false);
   // Presence: bump this every 30s so "в сети / был недавно / был в …" recompute.
   const [, setPresenceTick] = useState(0);
+
+  useEffect(() => {
+    if (!me || !me.id) return;
+    let saved = null;
+    try {
+      saved = JSON.parse(localStorage.getItem("tap:chat-folders:" + me.id) || "null");
+    } catch (e) {
+      saved = null;
+    }
+    setChatFolderState({
+      userId: me.id,
+      folders: saved && Array.isArray(saved.folders) ? saved.folders.filter((folder) => typeof folder === "string" && folder.trim()) : [],
+      assignments: saved && saved.assignments && typeof saved.assignments === "object" ? saved.assignments : {}
+    });
+    setSelectedChatFolder("");
+  }, [me && me.id]);
+
+  useEffect(() => {
+    if (!me || chatFolderState.userId !== me.id) return;
+    try {
+      localStorage.setItem("tap:chat-folders:" + me.id, JSON.stringify({
+        folders: chatFolderState.folders,
+        assignments: chatFolderState.assignments
+      }));
+    } catch (e) {}
+  }, [me && me.id, chatFolderState]);
 
   function presenceInfo(lastSeenSecs) {
     if (lastSeenSecs == null) return { online: false, label: "" };
@@ -1432,7 +1517,7 @@ function TapApp() {
         try {
           const saved = JSON.parse(localStorage.getItem("tap:ui:" + data.me.id) || "null");
           if (saved) {
-            if (TABS.some((t) => t.id === saved.tab)) setTab(saved.tab);
+            if (window.location.pathname !== "/messages" && TABS.some((t) => t.id === saved.tab)) setTab(saved.tab);
             if (typeof saved.query === "string") setQuery(saved.query);
             if (saved.composer) {
               const savedBody = saved.composer.body || "";
@@ -1642,6 +1727,18 @@ function TapApp() {
     };
   }, [composerOpen, composer.autoCompleteEnabled, composer.body, postSaving]);
 
+  useEffect(() => {
+    if (!composerOpen) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape" && !postSaving) {
+        setComposerMenu("");
+        setComposerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [composerOpen, postSaving]);
+
   // Same rich-text editor for the page/community post composer.
   useEffect(() => {
     if (!pageComposerOpen || !window.Quill || !pageEditorRef.current) return;
@@ -1685,7 +1782,7 @@ function TapApp() {
 
       setPosts(normalizePosts(data.posts, drafts));
       setPages(normalizePages(data.pages || data.communities));
-      setConversations(await decryptConvosList(data.conversations, me && me.id));
+      setConversations(await decryptConvosList(data.conversations, data.me && data.me.id));
       setNotifications(data.notifications || []);
       setBlockedUsers(data.blockedUsers || []);
       if (newCount > 0) setToast(newCount === 1 ? "Новый пост в ленте" : "Новые посты в ленте");
@@ -2099,6 +2196,75 @@ function TapApp() {
   useEffect(() => {
     if (passkeysOpen) loadPasskeys();
   }, [passkeysOpen]);
+
+  async function totpRequest(path, body) {
+    const response = await fetch(path, {
+      method: body ? "POST" : "GET",
+      credentials: "same-origin",
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Не удалось выполнить запрос 2FA.");
+    return data;
+  }
+
+  useEffect(() => {
+    if (!settingsOpen || settingsTab !== "security") return;
+    setTotpStatusLoaded(false);
+    setTotpError("");
+    totpRequest("/api/totp/status")
+      .then((data) => setTotpEnabled(!!data.enabled))
+      .catch((error) => setTotpError(error.message))
+      .finally(() => setTotpStatusLoaded(true));
+  }, [settingsOpen, settingsTab]);
+
+  async function beginTotpSetup() {
+    setTotpBusy(true);
+    setTotpError("");
+    try {
+      const data = await totpRequest("/api/totp/setup", { password: totpPassword });
+      setTotpSetup(data);
+      setTotpCode("");
+    } catch (error) {
+      setTotpError(error.message || "Не удалось начать настройку 2FA.");
+    } finally {
+      setTotpBusy(false);
+    }
+  }
+
+  async function confirmTotpSetup() {
+    setTotpBusy(true);
+    setTotpError("");
+    try {
+      const data = await totpRequest("/api/totp/confirm", { code: totpCode });
+      setTotpEnabled(true);
+      setTotpSetup(null);
+      setTotpPassword("");
+      setTotpCode("");
+      setRecoveryCodes(data.recoveryCodes || []);
+    } catch (error) {
+      setTotpError(error.message || "Не удалось подтвердить код.");
+    } finally {
+      setTotpBusy(false);
+    }
+  }
+
+  async function disableTotp() {
+    setTotpBusy(true);
+    setTotpError("");
+    try {
+      await totpRequest("/api/totp/disable", { code: totpCode });
+      setTotpEnabled(false);
+      setTotpSetup(null);
+      setTotpCode("");
+      setRecoveryCodes([]);
+    } catch (error) {
+      setTotpError(error.message || "Не удалось отключить 2FA.");
+    } finally {
+      setTotpBusy(false);
+    }
+  }
 
   async function addPasskey() {
     if (!window.TapWebAuthn || !TapWebAuthn.supported()) {
@@ -2892,7 +3058,11 @@ function TapApp() {
       .catch(() => {});
   }
   function toggleBlock(userId) {
-    const target = (viewUser && viewUser.id === userId) ? viewUser : blockedUsers.find((u) => u.id === userId);
+    const target = (viewUser && viewUser.id === userId)
+      ? viewUser
+      : blockedUsers.find((u) => u.id === userId)
+        || userList.find((u) => u.id === userId)
+        || conversations.find((conversation) => conversation.peerUserId === userId);
     const wasFollowing = !!(viewUser && viewUser.id === userId && viewUser.followed);
     api(`/api/users/${userId}/block`)
       .then((r) => {
@@ -2945,6 +3115,7 @@ function TapApp() {
     const reader = new FileReader();
     reader.onload = () => {
       setComposer((c) => ({ ...c, mediaUrl: mediaFileDataUrl(reader.result, mime), mediaType: type, mediaName: file.name }));
+      setComposerMenu("");
     };
     reader.readAsDataURL(file);
     e.target.value = "";
@@ -2994,6 +3165,7 @@ function TapApp() {
         return;
       }
       setComposer((current) => ({ ...current, photos: [...current.photos, ...selectedPhotos] }));
+      setComposerMenu("");
     } catch (error) {
       setToast(error.message || "Не удалось прочитать фотографии");
     } finally {
@@ -3047,6 +3219,7 @@ function TapApp() {
           postStatus: "draft",
           scheduledAt: "",
         });
+        setComposerMenu("");
         setComposerOpen(true);
         setToast("Черновик открыт");
       })
@@ -3104,6 +3277,7 @@ function TapApp() {
         }
         setComposer({ title: "", body: "", summaryEnabled: false, autoCompleteEnabled: false, mediaUrl: "", mediaType: null, mediaName: "", photos: [], postStatus: "published", scheduledAt: "" });
         setComposerPollOpen(false);
+        setComposerMenu("");
         setComposerOpen(false);
         setVisibleCount(BATCH_SIZE);
         setToast(composer.postStatus === "draft" ? "Черновик сохранён" : composer.postStatus === "scheduled" ? "Публикация запланирована" : "Posted");
@@ -3568,13 +3742,19 @@ function TapApp() {
   function openConvo(id, rememberScreen = true) {
     if (rememberScreen) rememberCurrentScreen();
     setTab("messages");
+    setGroupInfoOpen(false);
+    setDmInfoOpen(false);
     setConversations((prev) => prev.map((c) => (c.id === id ? { ...c, unread: false } : c)));
     setOpenConvoId(id);
     setReactionPicker(null);
+    setChatActionsOpen(false);
+    setChatPollOpen(false);
     api(`/api/conversations/${id}/read`).catch(() => {});
   }
   function closeConvo() {
     if (returnToPreviousScreen()) return;
+    setGroupInfoOpen(false);
+    setDmInfoOpen(false);
     setOpenConvoId(null);
     setReactionPicker(null);
   }
@@ -3607,6 +3787,7 @@ function TapApp() {
         .then((d) => setUserList(d.users || []))
         .catch(() => setToast("Не удалось загрузить пользователей"));
     }
+    setChatSearch("");
     setShowNewMsg(true);
   }
   function openGroupCreate() {
@@ -3639,6 +3820,82 @@ function TapApp() {
       })
       .catch((error) => setToast(error.message || "Не удалось создать групповой чат"))
       .finally(() => setGroupCreating(false));
+  }
+  function openGroupInfo() {
+    if (!openConvo_ || !openConvo_.isGroup) return;
+    setGroupInfoTitle(openConvo_.name);
+    setGroupInviteQuery("");
+    setGroupInviteSelected([]);
+    setGroupInfoOpen(true);
+    if (userList.length === 0) {
+      apiMethod("GET", "/api/users")
+        .then((result) => setUserList(result.users || []))
+        .catch((error) => setToast("Не удалось загрузить пользователей: " + (error.message || "")));
+    }
+  }
+  function openDmInfo() {
+    if (!openConvo_ || openConvo_.isGroup) return;
+    setGroupInfoOpen(false);
+    setDmInfoOpen(true);
+  }
+  function toggleGroupInvite(userId) {
+    setGroupInviteSelected((selected) => selected.includes(userId)
+      ? selected.filter((id) => id !== userId)
+      : [...selected, userId]);
+  }
+  function saveGroupInfoTitle() {
+    if (!openConvo_ || !openConvo_.isGroup || groupManageBusy) return;
+    const name = groupInfoTitle.trim();
+    if (!name) { setToast("Укажите название группы"); return; }
+    if (name.length > 160) { setToast("Название группы не должно превышать 160 символов"); return; }
+    setGroupManageBusy(true);
+    setGroupManageAction("title");
+    apiMethod("PUT", `/api/conversations/${openConvo_.id}`, { name })
+      .then((result) => {
+        setConversations((previous) => previous.map((conversation) => (
+          conversation.id === result.conversation.id
+            ? { ...conversation, ...result.conversation, messages: conversation.messages }
+            : conversation
+        )));
+        setGroupInfoTitle(result.conversation.name);
+        setToast("Название группы изменено");
+      })
+      .catch((error) => setToast("Не удалось изменить название: " + (error.message || "")))
+      .finally(() => { setGroupManageBusy(false); setGroupManageAction(""); });
+  }
+  function addGroupMembers() {
+    if (!openConvo_ || !openConvo_.isGroup || !groupInviteSelected.length || groupManageBusy) return;
+    setGroupManageBusy(true);
+    setGroupManageAction("members");
+    apiMethod("POST", `/api/conversations/${openConvo_.id}/members`, { user_ids: groupInviteSelected })
+      .then((result) => {
+        setConversations((previous) => previous.map((conversation) => (
+          conversation.id === result.conversation.id
+            ? { ...conversation, ...result.conversation, messages: conversation.messages }
+            : conversation
+        )));
+        setGroupInviteSelected([]);
+        setGroupInviteQuery("");
+        setToast("Участники добавлены");
+      })
+      .catch((error) => setToast("Не удалось добавить участников: " + (error.message || "")))
+      .finally(() => { setGroupManageBusy(false); setGroupManageAction(""); });
+  }
+  function deleteGroup() {
+    if (!openConvo_ || !openConvo_.isGroup || !openConvo_.isCreator || groupManageBusy) return;
+    if (!window.confirm("Удалить группу и всю переписку? Это действие нельзя отменить.")) return;
+    const conversationId = openConvo_.id;
+    setGroupManageBusy(true);
+    setGroupManageAction("delete");
+    apiMethod("DELETE", `/api/conversations/${conversationId}`)
+      .then(() => {
+        setConversations((previous) => previous.filter((conversation) => conversation.id !== conversationId));
+        setGroupInfoOpen(false);
+        setOpenConvoId(null);
+        setToast("Группа удалена");
+      })
+      .catch((error) => setToast("Не удалось удалить группу: " + (error.message || "")))
+      .finally(() => { setGroupManageBusy(false); setGroupManageAction(""); });
   }
   function startChat(userId) {
     api("/api/conversations/start", { user_id: userId })
@@ -3982,6 +4239,8 @@ function TapApp() {
     const requestId = ++profileRequestId.current;
     if (rememberScreen) rememberCurrentScreen();
     setTab("profile");
+    setGroupInfoOpen(false);
+    setDmInfoOpen(false);
     setViewUserId(id);
     setViewUser(null);
     setOpenPostId(null);
@@ -4009,21 +4268,6 @@ function TapApp() {
       setViewUserId(null);
       setViewUser(null);
     }
-  }
-  function openPeerMedia(id) {
-    fetch(`/api/users/${id}/media`, { credentials: "same-origin" })
-      .then((r) => {
-        if (r.status === 401) { window.location.href = "/login"; throw new Error("auth"); }
-        if (r.status === 404) { setToast("Фото не найдены"); throw new Error("notfound"); }
-        if (!r.ok) throw new Error("media " + r.status);
-        return r.json();
-      })
-      .then((data) => {
-        const frames = data.frames || [];
-        if (frames.length) openStory(frames);
-        else openProfile(id);
-      })
-      .catch((e) => { if (e.message !== "auth" && e.message !== "notfound") setToast("Не удалось открыть фото"); });
   }
   function openEdit() {
     setEditForm({ name: me.name, handle: me.handle, bio: me.bio || "" });
@@ -4235,6 +4479,7 @@ function TapApp() {
     setOpenConvoId(null);
     setOpenPageId(null);
     setComposerOpen(false);
+    setComposerMenu("");
     setCreateOpen(false);
     setPageComposerOpen(false);
     setShowNewMsg(false);
@@ -4248,6 +4493,7 @@ function TapApp() {
   // messages -> new chat, profile -> story.
   function toggleFab() {
     if (tab === "home") {
+      setComposerMenu("");
       setComposerOpen((v) => !v);
     } else if (tab === "pages") {
       if (openPageId) setPageComposerOpen((v) => !v);
@@ -4272,9 +4518,321 @@ function TapApp() {
     (tab === "profile" && storyComposerOpen);
 
   const openConvo_ = conversations.find((c) => c.id === openConvoId) || null;
+  const peerMessages = openConvo_ && !openConvo_.isGroup
+    ? (openConvo_.messages || []).filter((message) => message.from === "them")
+    : [];
+  const peerSharedMedia = peerMessages.filter((message) => (
+    message.media && (
+      safeAttachmentHref(message.media.url)
+      || (mediaKind(message.media) === "audio" && (message.audioCipher || message.encrypted))
+    )
+  ));
+  const peerSharedLinks = peerMessages
+    .filter((message) => !message.encrypted || message.decrypted === true)
+    .flatMap((message) => linksFromText(message.text).map((url, index) => ({
+      id: `${message.id == null ? "message" : message.id}-${index}`,
+      url,
+      time: message.time,
+    })));
   const isDeveloper = !!(me && me.isDeveloper);
   // Superuser (role "admin") gets support/moderator tools in the UI.
   const isAdmin = !!(me && me.role === "admin");
+  const chatAccentColor = (ACCENTS.find((item) => item.id === accent) || ACCENTS[0]).color;
+  const chatLogRef = useRef(null);
+  const chatInputRef = useRef(null);
+
+  useEffect(() => {
+    const log = chatLogRef.current;
+    if (log) log.scrollTop = log.scrollHeight;
+  }, [openConvoId, openConvo_ && openConvo_.messages.length]);
+
+  useEffect(() => {
+    const input = chatInputRef.current;
+    if (!input) return;
+    input.style.height = "auto";
+    input.style.height = Math.min(input.scrollHeight, 140) + "px";
+  }, [draftMsg]);
+
+  useEffect(() => {
+    if (!chatActionsOpen) return undefined;
+    const closeOnOutsideClick = (event) => {
+      if (chatActionsRef.current && !chatActionsRef.current.contains(event.target)) {
+        setChatActionsOpen(false);
+      }
+    };
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") setChatActionsOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [chatActionsOpen]);
+
+  useEffect(() => {
+    if (!chatListActionsOpen) return undefined;
+    const closeOnOutsideClick = (event) => {
+      if (chatListActionsRef.current && !chatListActionsRef.current.contains(event.target)) {
+        setChatListActionsOpen(false);
+      }
+    };
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") setChatListActionsOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [chatListActionsOpen]);
+
+  async function organizeChatsWithAi() {
+    if (organizingChats || !conversations.length) {
+      if (!conversations.length) setToast("Пока нечего распределять");
+      return;
+    }
+    if (conversations.length > 100) {
+      setToast("За один раз можно распределить до 100 чатов");
+      return;
+    }
+    if (!window.confirm("Названия чатов и до 3 последних сообщений каждого будут отправлены Gemini для сортировки. Продолжить?")) return;
+
+    setChatListActionsOpen(false);
+    setOrganizingChats(true);
+    try {
+      const chatData = conversations.map((conversation) => {
+        const messages = (conversation.messages || [])
+          .filter((message) => !(conversation.e2ee && message.encrypted && message.decrypted !== true))
+          .slice(-3)
+          .map((message) => safeStr(message.text).trim())
+          .filter(Boolean);
+        return {
+          id: conversation.id,
+          name: safeStr(conversation.name || conversation.title || "Чат").slice(0, 120),
+          preview: messages.join("\n").slice(0, 450)
+        };
+      });
+      const result = await apiMethod("POST", "/api/ai/organize-chats", { conversations: chatData, language });
+      if (!Array.isArray(result.folders) || !result.folders.length) {
+        throw new Error("ИИ не вернул папки");
+      }
+
+      const folders = [];
+      const assignments = {};
+      result.folders.forEach((folder) => {
+        if (!folder || typeof folder.name !== "string" || !Array.isArray(folder.conversationIds)) return;
+        const name = folder.name.trim();
+        if (!name) return;
+        if (!folders.includes(name)) folders.push(name);
+        folder.conversationIds.forEach((id) => {
+          assignments[id] = name;
+        });
+      });
+      if (!folders.length) throw new Error("ИИ не вернул папки");
+      setChatFolderState({ userId: me.id, folders, assignments });
+      setSelectedChatFolder("");
+      setToast("Чаты распределены по папкам");
+    } catch (e) {
+      setToast("Не удалось распределить чаты: " + (e && e.message ? e.message : ""));
+    } finally {
+      setOrganizingChats(false);
+    }
+  }
+
+  function renderChatSidebar() {
+    const query = chatSearch.trim().toLowerCase();
+    const folderState = chatFolderState.userId === (me && me.id)
+      ? chatFolderState
+      : { folders: [], assignments: {} };
+    const visibleConversations = conversations.filter((conversation) => (
+      !selectedChatFolder || folderState.assignments[conversation.id] === selectedChatFolder
+    ));
+    const contacts = userList.filter((user) => {
+      const name = (user.name || "").toLowerCase();
+      const handle = (user.handle || "").toLowerCase();
+      return !query || name.includes(query) || handle.includes(query);
+    });
+    const lastPreview = (conversation) => {
+      const message = conversation.messages[conversation.messages.length - 1];
+      if (!message) return "Нет сообщений";
+      if (message.pollId) return "📊 Опрос";
+      if (message.media) return message.media.type === "voice" ? "Голосовое сообщение" : "Вложение";
+      return safeStr(message.text);
+    };
+
+    return (
+      <aside className="side">
+        <div className="side-head">
+          <h2>{showNewMsg ? "Новый чат" : "Чаты"}</h2>
+          <div className="chat-list-actions" ref={chatListActionsRef}>
+            <button
+              type="button"
+              className="icon-btn plus"
+              onClick={() => setChatListActionsOpen((open) => !open)}
+              aria-label="Действия с чатами"
+              aria-haspopup="menu"
+              aria-expanded={chatListActionsOpen}
+              title="Создать чат"
+            >
+              <Plus size={20} />
+            </button>
+            {chatListActionsOpen && (
+              <div className="chat-list-actions-menu" role="menu" aria-label="Создать чат">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setChatListActionsOpen(false);
+                    openUserPicker();
+                  }}
+                >
+                  <UserPlus size={17} />
+                  Найти пользователя
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setChatListActionsOpen(false);
+                    openGroupCreate();
+                  }}
+                >
+                  <Users size={17} />
+                  Создать групповой чат
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={organizingChats}
+                  onClick={organizeChatsWithAi}
+                >
+                  <Sparkles size={17} />
+                  {organizingChats ? "ИИ распределяет…" : "Распределить чаты с ИИ"}
+                </button>
+              </div>
+            )}
+          </div>
+          {isDeveloper && (
+            <button type="button" className="icon-btn" onClick={() => setShowDevInbox(true)} aria-label="Инструменты модерации" title="Инструменты модерации">
+              <ShieldAlert size={18} />
+            </button>
+          )}
+        </div>
+        {showNewMsg ? (
+          <div className="chat-contacts">
+            <input
+              value={chatSearch}
+              onChange={(event) => setChatSearch(event.target.value)}
+              placeholder="Имя или @ник"
+              aria-label="Поиск пользователей"
+              autoFocus
+            />
+            {contacts.length ? (
+              <ul className="chats">
+                {contacts.map((user) => (
+                  <li key={user.id}>
+                    <button type="button" className="chat contact" onClick={() => startChat(user.id)}>
+                      <span className={"avatar" + (presenceInfo(user.lastSeen).online ? " online" : "")} style={{ background: solidFor(user.name) }}>
+                        {user.avatarUrl ? <img src={user.avatarUrl} alt="" onError={imgErr} /> : user.avatarInitials}
+                      </span>
+                      <span className="chat-body">
+                        <span className="chat-name">{user.name}</span>
+                        <span className="chat-last">{user.handle}</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="chat-empty">{userList.length ? "Пользователи не найдены" : "Загружаем пользователей…"}</p>}
+            <button type="button" className="chat-cancel" onClick={() => setShowNewMsg(false)}>Назад к чатам</button>
+          </div>
+        ) : (
+          <div className="chat-list-scroll">
+          {isAdmin && (
+            <div className="t-support-card t-support-admin">
+              <span className="t-support-icon"><LifeBuoy size={18} /></span>
+              <span className="t-support-main">
+                <span className="t-support-name">Вы — служба поддержки</span>
+                <span className="t-support-sub">Отвечайте пользователям в чатах</span>
+              </span>
+            </div>
+          )}
+          {folderState.folders.length > 0 && (
+            <div className="chat-folder-filters" aria-label="Папки чатов">
+              <button
+                type="button"
+                className={"chat-folder-filter" + (!selectedChatFolder ? " active" : "")}
+                aria-pressed={!selectedChatFolder}
+                onClick={() => setSelectedChatFolder("")}
+              >
+                Все
+              </button>
+              {folderState.folders.map((folder) => (
+                <button
+                  type="button"
+                  key={folder}
+                  className={"chat-folder-filter" + (selectedChatFolder === folder ? " active" : "")}
+                  aria-pressed={selectedChatFolder === folder}
+                  onClick={() => setSelectedChatFolder(folder)}
+                >
+                  {folder}
+                </button>
+              ))}
+            </div>
+          )}
+          <ul className="chats">
+            {support && !isDeveloper && !isAdmin && (
+              <li>
+                <button
+                  type="button"
+                  className="chat"
+                  aria-current={supportConvo() && supportConvo().id === openConvoId ? "true" : undefined}
+                  onClick={openSupport}
+                >
+                  <span className="avatar"><LifeBuoy size={17} /></span>
+                  <span className="chat-body">
+                    <span className="chat-name">Поддержка</span>
+                    <span className="chat-last">{supportConvo() && supportConvo().unread ? "Есть новый ответ" : "Задать вопрос службе поддержки"}</span>
+                  </span>
+                </button>
+              </li>
+            )}
+            {visibleConversations.map((conversation) => {
+              const presence = presenceInfo(conversation.lastSeen);
+              return (
+                <li key={conversation.id}>
+                  <button
+                    type="button"
+                    className="chat"
+                    aria-current={conversation.id === openConvoId ? "true" : undefined}
+                    onClick={() => openConvo(conversation.id)}
+                  >
+                    <span className={"avatar" + (presence.online ? " online" : "")} style={!conversation.avatarUrl ? { background: solidFor(conversation.name) } : undefined}>
+                      {conversation.avatarUrl ? <img src={conversation.avatarUrl} alt="" onError={imgErr} /> : conversation.avatarInitials}
+                    </span>
+                    <span className="chat-body">
+                      <span className="chat-name">{conversation.name}</span>
+                      <span className="chat-last">{lastPreview(conversation)}</span>
+                    </span>
+                    <span className="chat-meta">
+                      <span>{conversation.time}</span>
+                      {conversation.unread && <span className="badge">1</span>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+            {conversations.length === 0 && <li className="chat-empty">Чатов пока нет</li>}
+            {conversations.length > 0 && visibleConversations.length === 0 && <li className="chat-empty">В этой папке пока нет чатов</li>}
+          </ul>
+          </div>
+        )}
+      </aside>
+    );
+  }
 
   function loadModerationReports() {
     if (!isDeveloper) return;
@@ -4778,7 +5336,7 @@ function TapApp() {
   })();
 
   return (
-        <div className={"tap-root" + (theme === "light" ? " light" : "")} data-nav-pos={navPos} data-accent={accent}>
+        <div className={"tap-root" + (theme === "light" ? " light" : "") + (composerOpen ? " composer-modal-open" : "")} data-nav-pos={navPos} data-accent={accent}>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Unbounded:wght@200..900&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500&display=swap');
 
@@ -5050,9 +5608,12 @@ function TapApp() {
         .t-screen-title { font-size: 19px; font-weight: 700; font-family: 'Unbounded', sans-serif; }
 
         .t-body { flex: 1; width: 100%; padding: 18px 20px 20px; overflow-y: auto; }
+        .tap-root.composer-modal-open .t-body { overflow: hidden; }
+        .t-composer-overlay { position: fixed; inset: 0; z-index: 1200; display: flex; align-items: center; justify-content: center; padding: 24px; overflow-y: auto; background: rgba(0,0,0,.68); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+        .tap-root.composer-modal-open .t-toast-stack { z-index: 1300; }
 
-        .t-composer { background: var(--surface); border: 1px solid var(--gold); border-radius: 16px; padding: 16px; margin-bottom: 16px; }
-        .t-composer-head { font-size: 12px; font-weight: 700; color: var(--gold); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 10px; }
+        .t-composer { width: 100%; max-width: 760px; max-height: calc(100dvh - 48px); overflow-y: auto; overscroll-behavior: contain; background: var(--surface); border: 1px solid var(--gold); border-radius: 16px; padding: 12px; margin: auto; box-shadow: 0 24px 80px rgba(0,0,0,.55); }
+        .t-composer-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; font-weight: 700; color: var(--gold); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px; }
         .t-composer input, .t-composer textarea { width: 100%; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 9px 11px; font-size: 13.5px; margin-bottom: 8px; font-family: 'Unbounded', sans-serif; outline: none; }
         .t-composer input:focus, .t-composer textarea:focus { border-color: var(--gold); }
         .t-poll-wrap, .t-chat-poll, .t-chat-poll-composer { margin: 12px 0; --tap-poll-surface: var(--surface); --tap-poll-border: var(--border); --tap-poll-text: var(--text); --tap-poll-muted: var(--text-dim); --tap-poll-accent: var(--gold); --tap-poll-accent-deep: var(--rust); }
@@ -5064,6 +5625,16 @@ function TapApp() {
         .t-chat-poll-composer { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px; }
         .t-chat-poll-composer .t-btn-solid { margin-top: 10px; }
         .t-composer textarea { resize: vertical; min-height: 60px; }
+        .t-composer-tools { display: flex; align-items: center; gap: 7px; margin: 4px 0 9px; }
+        .t-composer-tool { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 6px 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); color: var(--text-dim); font: inherit; font-size: 11px; cursor: pointer; }
+        .t-composer-tool:hover, .t-composer-tool.active { border-color: var(--gold); color: var(--gold); }
+        .t-composer-tool-badge { margin-left: 2px; color: var(--text-faint); font-size: 10px; font-weight: 400; }
+        .t-composer-menu { padding: 10px; margin: 0 0 10px; border: 1px solid var(--border); border-radius: 11px; background: var(--bg); }
+        .t-composer-menu[hidden] { display: none !important; }
+        .t-composer-menu .t-summary-toggle, .t-composer-menu .t-autocomplete-toggle { margin: 0 0 8px; background: var(--surface); }
+        .t-composer-menu .t-summary-toggle:last-child, .t-composer-menu .t-autocomplete-toggle:last-child { margin-bottom: 0; }
+        .t-composer-menu .t-poll-toggle, .t-composer-menu .t-media-btn { margin: 0; }
+        .t-composer-menu .t-poll-wrap { margin-bottom: 0; }
         .t-summary-toggle, .t-autocomplete-toggle { display: flex; align-items: flex-start; gap: 9px; margin: 4px 0 12px; padding: 10px 11px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); cursor: pointer; }
         .t-summary-toggle input, .t-autocomplete-toggle input { width: auto; margin: 2px 0 0; accent-color: var(--gold); }
         .t-summary-toggle span, .t-autocomplete-toggle span { display: grid; gap: 4px; font-size: 12px; color: var(--text); }
@@ -5079,7 +5650,7 @@ function TapApp() {
         .t-modal-summary strong { display: block; margin-bottom: 5px; color: var(--gold); font-size: 10px; text-transform: uppercase; letter-spacing: .05em; }
         .t-composer .ql-toolbar { background: var(--bg); border: 1px solid var(--border); border-radius: 10px 10px 0 0; border-bottom: none; padding: 6px 8px; }
         .t-composer .ql-container { border: 1px solid var(--border); border-radius: 0 0 10px 10px; background: var(--bg); font-family: 'Unbounded', sans-serif; font-size: 13.5px; margin-bottom: 8px; }
-        .t-composer .ql-editor { min-height: 96px; max-height: 260px; color: var(--text); padding: 10px 11px; }
+        .t-composer .ql-editor { min-height: 72px; max-height: 200px; color: var(--text); padding: 10px 11px; }
         .t-composer .ql-editor.ql-blank::before { color: var(--text-faint); font-style: normal; }
         .t-composer .ql-toolbar .ql-stroke { stroke: var(--text-dim); }
         .t-composer .ql-toolbar .ql-fill { fill: var(--text-dim); }
@@ -5531,6 +6102,49 @@ function TapApp() {
 
         /* Thread (dialog) */
         .t-thread { display: flex; flex-direction: column; min-height: 100%; }
+        .t-group-info-page { width: 100%; height: 100%; min-height: 0; box-sizing: border-box; overflow-y: auto; padding: 18px; color: var(--text); }
+        .t-group-info-head { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
+        .t-group-info-head h2 { margin: 0; font-size: 19px; font-weight: 700; }
+        .t-group-info-avatar { width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; flex: none; color: #17170F; }
+        .t-group-info-avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
+        .t-group-info-card { max-width: 560px; margin: 0 auto 16px; padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
+        .t-group-info-label { margin-bottom: 10px; color: var(--text-faint); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+        .t-group-info-title-row { display: flex; align-items: center; gap: 8px; }
+        .t-group-info-title-row input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--text); font: inherit; }
+        .t-group-info-title-row input:focus, .t-group-invite-search:focus { outline: none; border-color: var(--gold); }
+        .t-group-info-save, .t-group-info-danger { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 9px 13px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-hover); color: var(--text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+        .t-group-info-save:hover:not(:disabled) { border-color: var(--gold); }
+        .t-group-info-save:disabled { opacity: .5; cursor: default; }
+        .t-group-info-member-count { margin: -2px 0 12px; color: var(--text-faint); font-size: 12px; }
+        .t-group-info-member { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--border); }
+        .t-group-info-member-avatar { width: 34px; height: 34px; display: grid; place-items: center; flex: none; border-radius: 50%; color: #17170F; font-size: 11px; font-weight: 700; }
+        .t-group-info-member-meta { display: grid; min-width: 0; gap: 3px; }
+        .t-group-info-member-meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+        .t-group-info-member-meta span { color: var(--text-faint); font-size: 11px; }
+        .t-group-info-owner { margin-left: auto; color: var(--gold); font-size: 10px; }
+        .t-group-invite-search { width: 100%; box-sizing: border-box; padding: 9px 11px; margin-bottom: 9px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--text); font: inherit; font-size: 12px; }
+        .t-group-invite-list { display: grid; gap: 5px; max-height: 220px; overflow-y: auto; margin-bottom: 10px; }
+        .t-group-invite-list .t-group-user { margin: 0; }
+        .t-group-info-danger { width: 100%; color: #e4554f; border-color: rgba(228,85,79,.35); background: rgba(228,85,79,.08); }
+        .t-group-info-danger:hover:not(:disabled) { background: rgba(228,85,79,.15); }
+        .t-group-info-danger:disabled { opacity: .5; cursor: default; }
+        .t-dm-info-actions { display: flex; flex-wrap: wrap; gap: 8px; max-width: 560px; margin: -4px auto 16px; }
+        .t-dm-info-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+        .t-dm-info-media-card { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+        .t-dm-info-media-open { display: block; width: 100%; aspect-ratio: 1; padding: 0; overflow: hidden; border: 0; background: var(--surface); cursor: zoom-in; }
+        .t-dm-info-media-open img, .t-dm-info-media-card video { display: block; width: 100%; height: 100%; object-fit: cover; }
+        .t-dm-info-media-card video { aspect-ratio: 1; }
+        .t-dm-info-media-card audio { display: block; width: calc(100% - 16px); margin: 8px; }
+        .t-dm-info-media-copy { display: grid; gap: 4px; padding: 9px; }
+        .t-dm-info-media-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+        .t-dm-info-media-copy span { color: var(--text-faint); font-size: 10px; }
+        .t-dm-info-file { display: flex; align-items: center; gap: 8px; min-height: 74px; padding: 12px; color: var(--text); text-decoration: none; }
+        .t-dm-info-file:hover, .t-dm-info-link:hover { border-color: var(--gold); }
+        .t-dm-info-file svg { flex: none; color: var(--gold); }
+        .t-dm-info-links { display: grid; gap: 7px; }
+        .t-dm-info-link { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; color: var(--teal); text-decoration: none; font-size: 12px; }
+        .t-dm-info-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .t-dm-info-link small { flex: none; color: var(--text-faint); font-size: 10px; }
         .t-thread-head { display: flex; align-items: center; gap: 12px; padding: 2px 0 14px; }
         .t-back-btn { background: var(--surface); border: 1px solid var(--border); color: var(--text-dim); border-radius: 999px; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; transition: color .12s, border-color .12s, transform .12s; }
         .t-back-btn:hover { color: var(--text); border-color: var(--gold); transform: translateX(-1px); }
@@ -5586,8 +6200,6 @@ function TapApp() {
         .t-thread-msg-media { position: relative; width: 100%; max-width: 300px; border-radius: 12px; overflow: hidden; background: var(--bg); margin-top: 6px; }
         .t-thread-msg-media img { width: 100%; max-height: 200px; object-fit: contain; display: block; }
         .t-thread-msg-media video { width: 100%; max-height: 200px; display: block; }
-        .t-msg-attach { display: flex; align-items: center; justify-content: center; background: none; border: none; color: var(--text-faint); cursor: pointer; flex-shrink: 0; transition: color .12s, transform .12s; }
-        .t-msg-attach:hover { color: var(--gold); transform: scale(1.08); }
         .t-share-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; padding: 4px 0 12px; }
         .t-settings-side-note { font-size: 12px; color: var(--text-faint); margin: 6px 0 12px; line-height: 1.5; }
         .t-reaction-badge { position: absolute; bottom: -8px; display: flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; border-radius: 50%; background: var(--card); border: 1px solid var(--border); font-size: 11px; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,0.4); padding: 0 4px; z-index: 2; }
@@ -5621,8 +6233,6 @@ function TapApp() {
         .t-thread-input button:hover:not(:disabled) { transform: scale(1.06); filter: brightness(1.1); }
         .t-thread-input button:active:not(:disabled) { transform: scale(0.94); }
         .t-thread-input button:disabled { opacity: 0.4; cursor: default; }
-        .t-thread-input .t-chat-poll-toggle { background: none; border: 1px solid var(--border); color: var(--text-faint); width: 34px; height: 34px; }
-        .t-thread-input .t-chat-poll-toggle:hover { color: var(--gold); border-color: var(--gold); }
         .t-thread-input .t-mic-btn { width: 38px; background: linear-gradient(135deg, var(--teal), var(--teal-dark, #2a7a6e)); }
         .t-thread-input .t-voice-cancel { background: var(--surface); border: 1px solid var(--border); color: var(--text-dim); width: 34px; height: 34px; font-size: 14px; line-height: 1; }
         .t-thread-input .t-voice-stop { background: linear-gradient(135deg, #e4554f, #c0392b); width: 38px; }
@@ -5909,6 +6519,8 @@ function TapApp() {
 
         @media (max-width: 480px) {
           .t-header { padding: 12px 14px; } .t-body { padding: 14px 14px 16px; }
+          .t-composer-overlay { padding: 8px; }
+          .t-composer { max-height: calc(100dvh - 16px); padding: 10px; }
           .t-bottom-nav { padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0px)); gap: 8px; }
           .t-grid { grid-template-columns: repeat(2, 1fr); }
           .t-tab-pill { gap: 2px; padding: 5px; max-width: none; }
@@ -6169,7 +6781,8 @@ function TapApp() {
                   </div>
                 )}
                 <button className="t-btn-solid" onClick={() => {
-                  setComposer({ title: "", body: query.trim(), mediaUrl: "", mediaType: null, mediaName: "", photos: [], postStatus: "published", scheduledAt: "" });
+                  setComposer({ title: "", body: query.trim(), summaryEnabled: false, autoCompleteEnabled: false, mediaUrl: "", mediaType: null, mediaName: "", photos: [], postStatus: "published", scheduledAt: "" });
+                  setComposerMenu("");
                   setSearchOverlayOpen(false);
                   setComposerOpen(true);
                 }}>Создать пост «{query.trim()}»</button>
@@ -6304,9 +6917,22 @@ function TapApp() {
           {tab === "home" && (
             <React.Fragment>
               {composerOpen && (
-                <form className="t-composer" onSubmit={submitPost}>
-                  <div className="t-composer-head">
-                    <span>Новый пост</span>
+                <div
+                  className="t-composer-overlay"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="post-composer-title"
+                  onClick={() => {
+                    if (!postSaving) {
+                      setComposerMenu("");
+                      setComposerOpen(false);
+                    }
+                  }}
+                  onWheel={(e) => e.stopPropagation()}
+                >
+                  <form className="t-composer" onSubmit={submitPost} onClick={(e) => e.stopPropagation()}>
+                    <div className="t-composer-head">
+                    <span id="post-composer-title">Новый пост</span>
                     <button type="button" className="t-btn-ghost" onClick={openLatestDraft}>Черновики</button>
                   </div>
                   <input
@@ -6325,104 +6951,135 @@ function TapApp() {
                     }} />
                   )}
 
-                  <label className={"t-autocomplete-toggle" + (postSaving ? " disabled" : "")}>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(composer.autoCompleteEnabled)}
-                      disabled={postSaving}
-                      onChange={(e) => setComposer((c) => ({ ...c, autoCompleteEnabled: e.target.checked }))}
-                    />
-                    <span>
-                      <strong>Автодополнение с ИИ</strong>
-                      <small>После паузы Gemini предложит продолжение текста. Текст будет передан Gemini; вставлять ли подсказку, решаете вы.</small>
-                    </span>
-                  </label>
-                  {composer.autoCompleteEnabled && (postCompletion.loading || postCompletion.error || postCompletion.text) && (
-                    <div className="t-autocomplete-panel" aria-live="polite">
-                      {postCompletion.loading && <span><strong>ИИ подбирает продолжение…</strong></span>}
-                      {postCompletion.error && <span role="alert">Автодополнение недоступно: {postCompletion.error}</span>}
-                      {postCompletion.text && (
-                        <React.Fragment>
-                          <strong>Вариант продолжения</strong>
-                          <div className="t-autocomplete-suggestion">{postCompletion.text}</div>
-                          <div className="t-autocomplete-actions">
-                            <button type="button" className="t-btn-solid" onClick={applyPostCompletion}>Добавить в пост</button>
-                            <button type="button" className="t-btn-ghost" onClick={() => setPostCompletion({ text: "", loading: false, error: "" })}>Не использовать</button>
-                          </div>
-                        </React.Fragment>
+                  <div className="t-composer-tools">
+                    <button
+                      type="button"
+                      className={"t-composer-tool" + (composerMenu === "ai" ? " active" : "")}
+                      aria-expanded={composerMenu === "ai"}
+                      aria-controls="post-ai-menu"
+                      aria-label="Функции ИИ"
+                      onClick={() => setComposerMenu((menu) => menu === "ai" ? "" : "ai")}
+                    >
+                      <Sparkles size={14} />ИИ
+                      {(composer.autoCompleteEnabled || composer.summaryEnabled) && <span className="t-composer-tool-badge">Вкл.</span>}
+                    </button>
+                    <button
+                      type="button"
+                      className={"t-composer-tool" + (composerMenu === "attach" ? " active" : "")}
+                      aria-expanded={composerMenu === "attach"}
+                      aria-controls="post-attachments-menu"
+                      aria-label="Вложения и голосование"
+                      onClick={() => setComposerMenu((menu) => menu === "attach" ? "" : "attach")}
+                    >
+                      <Plus size={16} />+
+                      {(composer.photos.length > 0 || composer.mediaUrl || composerPollOpen) && (
+                        <span className="t-composer-tool-badge">
+                          {composer.photos.length > 0 ? composer.photos.length + " фото" : composer.mediaUrl ? "Файл" : "Опрос"}
+                        </span>
                       )}
-                    </div>
-                  )}
+                    </button>
+                  </div>
 
-                  <label className={"t-summary-toggle" + (countNonEmptyPostLines(composer.body) < 10 ? " disabled" : "")}>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(composer.summaryEnabled)}
-                      disabled={countNonEmptyPostLines(composer.body) < 10 || postSaving}
-                      onChange={(e) => setComposer((c) => ({ ...c, summaryEnabled: e.target.checked }))}
-                    />
-                    <span>
-                      <strong>Добавить краткую сводку с ИИ</strong>
-                      <small>{countNonEmptyPostLines(composer.body) >= 10 ? "Текст будет передан Gemini. Сводка появится в ленте, оригинал останется доступен при открытии поста." : "Доступно для текста от 10 непустых строк."}</small>
-                    </span>
-                  </label>
-
-                  <button type="button" className="t-btn-ghost t-poll-toggle" onClick={() => setComposerPollOpen((open) => !open)}>
-                    {composerPollOpen ? "Убрать голосование" : "＋ Голосование"}
-                  </button>
-                  {composerPollOpen && (
-                    <div className="t-poll-wrap">
-                      <tap-poll ref={postPollRef} mode="create" />
-                    </div>
-                  )}
-
-                  {composer.photos.length ? (
-                    <div className="t-photo-picker-grid">
-                      {composer.photos.map((photo, index) => (
-                        <div className="t-photo-picker-thumb" key={photo.url}>
-                          <img src={photo.url} alt={photo.name || ""} />
-                          <button type="button" className="t-media-remove" aria-label="Удалить фотографию" onClick={() => removeComposerPhoto(index)}><X size={14} /></button>
-                        </div>
-                      ))}
-                      {composer.photos.length < 10 && (
-                        <label className="t-photo-add-btn">
-                          <Image size={18} />
-                          {composerPhotoLoading ? "Загрузка..." : "Добавить фото"}
-                          <input type="file" accept="image/jpeg,image/png,image/gif,image/webp,image/avif" multiple onChange={handlePhotoFiles} disabled={composerPhotoLoading} hidden />
-                        </label>
-                      )}
-                      <div className="t-photo-count">{composer.photos.length}/10 фото</div>
-                    </div>
-                  ) : composer.mediaUrl ? (
-                    <div className="t-media-preview">
-                      {mediaKind(composer.mediaType) === "video" ? (
-                        <video src={composer.mediaUrl} controls />
-                      ) : mediaKind(composer.mediaType) === "audio" ? (
-                        <div className="t-media-preview-audio">
-                          <MusicNote size={18} />
-                          <span>{composer.mediaName || "Музыка"}</span>
-                          <audio src={composer.mediaUrl} controls />
-                        </div>
-                      ) : mediaKind(composer.mediaType) === "file" ? (
-                        <div className="t-media-preview-file">
-                          <FileAttachmentIcon size={20} />
-                          <span>{composer.mediaName || "Прикреплённый файл"}</span>
-                        </div>
-                      ) : (
-                        <img src={composer.mediaUrl} alt="" />
-                      )}
-                      <button type="button" className="t-media-remove" onClick={clearMedia}><X size={14} /></button>
-                    </div>
-                  ) : (
-                    <label className="t-media-btn">
-                      <Image size={15} />
-                      Фото (до 10), видео, аудио или файл
-                      <input type="file" multiple onChange={handleComposerFiles} disabled={composerPhotoLoading} hidden />
+                  <div className="t-composer-menu" id="post-ai-menu" hidden={composerMenu !== "ai"}>
+                    <label className={"t-autocomplete-toggle" + (postSaving ? " disabled" : "")}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(composer.autoCompleteEnabled)}
+                        disabled={postSaving}
+                        onChange={(e) => setComposer((c) => ({ ...c, autoCompleteEnabled: e.target.checked }))}
+                      />
+                      <span>
+                        <strong>Автодополнение с ИИ</strong>
+                        <small>После паузы Gemini предложит продолжение текста. Текст будет передан Gemini; вставлять ли подсказку, решаете вы.</small>
+                      </span>
                     </label>
-                  )}
+                    {composer.autoCompleteEnabled && (postCompletion.loading || postCompletion.error || postCompletion.text) && (
+                      <div className="t-autocomplete-panel" aria-live="polite">
+                        {postCompletion.loading && <span><strong>ИИ подбирает продолжение…</strong></span>}
+                        {postCompletion.error && <span role="alert">Автодополнение недоступно: {postCompletion.error}</span>}
+                        {postCompletion.text && (
+                          <React.Fragment>
+                            <strong>Вариант продолжения</strong>
+                            <div className="t-autocomplete-suggestion">{postCompletion.text}</div>
+                            <div className="t-autocomplete-actions">
+                              <button type="button" className="t-btn-solid" onClick={applyPostCompletion}>Добавить в пост</button>
+                              <button type="button" className="t-btn-ghost" onClick={() => setPostCompletion({ text: "", loading: false, error: "" })}>Не использовать</button>
+                            </div>
+                          </React.Fragment>
+                        )}
+                      </div>
+                    )}
+                    <label className={"t-summary-toggle" + (countNonEmptyPostLines(composer.body) < 10 ? " disabled" : "")}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(composer.summaryEnabled)}
+                        disabled={countNonEmptyPostLines(composer.body) < 10 || postSaving}
+                        onChange={(e) => setComposer((c) => ({ ...c, summaryEnabled: e.target.checked }))}
+                      />
+                      <span>
+                        <strong>Добавить краткую сводку с ИИ</strong>
+                        <small>{countNonEmptyPostLines(composer.body) >= 10 ? "Текст будет передан Gemini. Сводка появится в ленте, оригинал останется доступен при открытии поста." : "Доступно для текста от 10 непустых строк."}</small>
+                      </span>
+                    </label>
+                  </div>
+
+                  <div className="t-composer-menu" id="post-attachments-menu" hidden={composerMenu !== "attach"}>
+                    <button type="button" className="t-btn-ghost t-poll-toggle" onClick={() => setComposerPollOpen((open) => !open)}>
+                      {composerPollOpen ? "Убрать голосование" : "Голосование"}
+                    </button>
+                    {composer.photos.length ? (
+                      <div className="t-photo-picker-grid">
+                        {composer.photos.map((photo, index) => (
+                          <div className="t-photo-picker-thumb" key={photo.url}>
+                            <img src={photo.url} alt={photo.name || ""} />
+                            <button type="button" className="t-media-remove" aria-label="Удалить фотографию" onClick={() => removeComposerPhoto(index)}><X size={14} /></button>
+                          </div>
+                        ))}
+                        {composer.photos.length < 10 && (
+                          <label className="t-photo-add-btn">
+                            <Image size={18} />
+                            {composerPhotoLoading ? "Загрузка..." : "Добавить фото"}
+                            <input type="file" accept="image/jpeg,image/png,image/gif,image/webp,image/avif" multiple onChange={handlePhotoFiles} disabled={composerPhotoLoading} hidden />
+                          </label>
+                        )}
+                        <div className="t-photo-count">{composer.photos.length}/10 фото</div>
+                      </div>
+                    ) : composer.mediaUrl ? (
+                      <div className="t-media-preview">
+                        {mediaKind(composer.mediaType) === "video" ? (
+                          <video src={composer.mediaUrl} controls />
+                        ) : mediaKind(composer.mediaType) === "audio" ? (
+                          <div className="t-media-preview-audio">
+                            <MusicNote size={18} />
+                            <span>{composer.mediaName || "Музыка"}</span>
+                            <audio src={composer.mediaUrl} controls />
+                          </div>
+                        ) : mediaKind(composer.mediaType) === "file" ? (
+                          <div className="t-media-preview-file">
+                            <FileAttachmentIcon size={20} />
+                            <span>{composer.mediaName || "Прикреплённый файл"}</span>
+                          </div>
+                        ) : (
+                          <img src={composer.mediaUrl} alt="" />
+                        )}
+                        <button type="button" className="t-media-remove" onClick={clearMedia}><X size={14} /></button>
+                      </div>
+                    ) : (
+                      <label className="t-media-btn">
+                        <Image size={15} />
+                        Фото, видео, аудио или файл
+                        <input type="file" multiple onChange={handleComposerFiles} disabled={composerPhotoLoading} hidden />
+                      </label>
+                    )}
+                    {composerPollOpen && (
+                      <div className="t-poll-wrap">
+                        <tap-poll ref={postPollRef} mode="create" />
+                      </div>
+                    )}
+                  </div>
 
                   <div className="t-composer-actions">
-                    <button type="button" className="t-btn-ghost" onClick={() => { setComposerPollOpen(false); setComposerOpen(false); }}>Отмена</button>
+                    <button type="button" className="t-btn-ghost" onClick={() => { setComposerPollOpen(false); setComposerMenu(""); setComposerOpen(false); }}>Отмена</button>
                     <select
                       className="t-btn-ghost"
                       value={composer.postStatus || "published"}
@@ -6449,7 +7106,8 @@ function TapApp() {
                       {postSaving ? (composer.summaryEnabled ? "Создаём сводку…" : "Сохраняем…") : composer.postStatus === "draft" ? "Сохранить" : composer.postStatus === "scheduled" ? "Запланировать" : "Опубликовать"}
                     </button>
                   </div>
-                </form>
+                  </form>
+                </div>
               )}
 
               <div className="t-feed-personalized">
@@ -6859,12 +7517,34 @@ function TapApp() {
             </div>
           )}
 
-          {tab === "messages" && !openConvo_ && (
+          {tab === "messages" && !openConvo_ && (!isDeveloper || !showDevInbox) && (
+            <AppBoundary title="Ошибка в разделе сообщений">
+              <div className="chat-page" data-theme={theme} style={{ "--accent": chatAccentColor }}>
+                <div className="app" data-view="list">
+                  {renderChatSidebar()}
+                  <main className="main">
+                    <header className="head">
+                      <div>
+                        <h1>Ваши сообщения</h1>
+                        <p>Выберите чат или начните новый диалог</p>
+                      </div>
+                    </header>
+                    <div className="log">
+                      <p className="empty">Выберите чат, чтобы продолжить общение</p>
+                    </div>
+                  </main>
+                </div>
+              </div>
+            </AppBoundary>
+          )}
+
+          {tab === "messages" && !openConvo_ && isDeveloper && showDevInbox && (
             <AppBoundary title="Ошибка в разделе сообщений">
             <div>
               <div className="t-msgs-head">
                 <div className="t-msgs-title">Сообщения</div>
                 <div style={{ display: "flex", gap: 6 }}>
+                  <button type="button" className="t-msgs-new" onClick={() => setShowDevInbox(false)}>Назад к чатам</button>
                   <button type="button" className="t-msgs-new" onClick={openGroupCreate}>＋ Группа</button>
                   <button type="button" className="t-msgs-new" onClick={() => { if (showNewMsg) setShowNewMsg(false); else openUserPicker(); }}>
                     {showNewMsg ? <><ArrowLeft size={14} />Назад</> : "＋ Чат"}
@@ -7051,19 +7731,245 @@ function TapApp() {
           )}
           {tab === "messages" && openConvo_ && (
             <AppBoundary title="Ошибка в разделе сообщений">
-            <div className="t-thread" id="t-thread">
+            <div className="chat-page" data-theme={theme} style={{ "--accent": chatAccentColor }}>
+            <div className="app" data-view="chat">
+              {renderChatSidebar()}
+              <main className="main">
+            {dmInfoOpen && !openConvo_.isGroup && (
+              <section className="t-group-info-page" aria-label="Информация о собеседнике">
+                <div className="t-group-info-head">
+                  <button type="button" className="t-back-btn" onClick={() => setDmInfoOpen(false)} aria-label="Вернуться в чат"><ArrowLeft size={16} /></button>
+                  <div className="t-group-info-avatar" style={!openConvo_.avatarUrl ? { background: solidFor(openConvo_.name) } : undefined}>
+                    {openConvo_.avatarUrl ? <img src={openConvo_.avatarUrl} alt="" onError={imgErr} /> : openConvo_.avatarInitials}
+                  </div>
+                  <div>
+                    <h2>{openConvo_.name}</h2>
+                    <div className="t-thread-status">Личный чат</div>
+                  </div>
+                </div>
+                <div className="t-dm-info-actions">
+                  <button type="button" className="t-group-info-save" onClick={() => openProfile(openConvo_.peerUserId)}>
+                    <User size={14} /> Профиль
+                  </button>
+                  <button
+                    type="button"
+                    className={"t-block-btn" + (openConvo_.blockedByMe ? " blocked" : "")}
+                    onClick={() => toggleBlock(openConvo_.peerUserId)}
+                  >
+                    {openConvo_.blockedByMe
+                      ? <React.Fragment><Check size={13} />Разблокировать</React.Fragment>
+                      : <React.Fragment><Ban size={13} />Заблокировать</React.Fragment>}
+                  </button>
+                </div>
+                <div className="t-group-info-card">
+                  <div className="t-group-info-label">Медиа из чата · {peerSharedMedia.length}</div>
+                  {peerSharedMedia.length === 0 ? (
+                    <div className="t-settings-side-note">Собеседник пока не отправлял медиафайлы.</div>
+                  ) : (
+                    <div className="t-dm-info-grid">
+                      {peerSharedMedia.map((message, index) => {
+                        const kind = mediaKind(message.media);
+                        const href = safeAttachmentHref(message.media && message.media.url);
+                        const isVoice = kind === "audio" && !href && (message.audioCipher || message.encrypted);
+                        const title = isVoice
+                          ? "Голосовое сообщение"
+                          : safeStr(message.media.name || message.text) || (kind === "image" ? "Фото" : kind === "video" ? "Видео" : "Файл");
+                        return (
+                          <article className="t-dm-info-media-card" key={message.id == null ? `peer-media-${index}` : message.id}>
+                            {kind === "image" && href ? (
+                              <button
+                                type="button"
+                                className="t-dm-info-media-open"
+                                onClick={() => openMediaViewer([{
+                                  url: href,
+                                  type: "image",
+                                  title,
+                                  text: "",
+                                  author: openConvo_.name,
+                                  authorHandle: "",
+                                  authorId: openConvo_.peerUserId,
+                                  avatarInitials: openConvo_.avatarInitials,
+                                }], 0)}
+                                aria-label={"Открыть " + title}
+                              >
+                                <img src={href} alt={title} loading="lazy" onError={imgErr} />
+                              </button>
+                            ) : kind === "video" && href ? (
+                              <video src={href} controls preload="metadata" />
+                            ) : isVoice ? (
+                              <span className="t-voice" style={{ padding: 12 }}>
+                                <button
+                                  type="button"
+                                  className="t-voice-play them"
+                                  aria-label={voicePlayId === message.id ? "Пауза" : "Воспроизвести"}
+                                  onClick={() => toggleVoicePlay(message.audioCipher ? message : { ...message, audioCipher: message.text })}
+                                >
+                                  {voicePlayId === message.id ? <Pause size={13} /> : <Play size={13} />}
+                                </button>
+                                <span className="t-voice-wave" aria-hidden="true">
+                                  {Array.from({ length: 28 }, (_, bar) => <span key={bar} style={{ height: (20 + Math.abs(Math.sin(bar * 1.7)) * 70) + "%" }} />)}
+                                </span>
+                                <span className="t-voice-dur">{fmtDur(voiceDurFromText(message.text))}</span>
+                              </span>
+                            ) : kind === "audio" && href ? (
+                              <audio src={href} controls preload="metadata" />
+                            ) : href ? (
+                              <a className="t-dm-info-file" href={href} download={title} target="_blank" rel="noopener noreferrer">
+                                <FileAttachmentIcon size={20} />
+                                <strong>{title}</strong>
+                              </a>
+                            ) : null}
+                            <div className="t-dm-info-media-copy">
+                              <strong title={title}>{title}</strong>
+                              <span>{message.time}</span>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+                <div className="t-group-info-card">
+                  <div className="t-group-info-label">Ссылки · {peerSharedLinks.length}</div>
+                  {peerSharedLinks.length === 0 ? (
+                    <div className="t-settings-side-note">Собеседник пока не отправлял ссылок.</div>
+                  ) : (
+                    <div className="t-dm-info-links">
+                      {peerSharedLinks.map((link) => (
+                        <a key={link.id} className="t-dm-info-link" href={link.url} target="_blank" rel="noopener noreferrer">
+                          <span>{link.url}</span>
+                          <small>{link.time}</small>
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+            {groupInfoOpen && openConvo_.isGroup && (
+              <section className="t-group-info-page" aria-label="Информация о группе">
+                <div className="t-group-info-head">
+                  <button type="button" className="t-back-btn" onClick={() => setGroupInfoOpen(false)} aria-label="Вернуться в чат"><ArrowLeft size={16} /></button>
+                  <div className="t-group-info-avatar" style={{ background: solidFor(openConvo_.name) }}><Users size={22} /></div>
+                  <div>
+                    <h2>{openConvo_.name}</h2>
+                    <div className="t-thread-status">{(openConvo_.participants || []).length} участников</div>
+                  </div>
+                </div>
+                <div className="t-group-info-card">
+                  <div className="t-group-info-label">Название группы</div>
+                  <div className="t-group-info-title-row">
+                    <input
+                      value={groupInfoTitle}
+                      maxLength={160}
+                      onChange={(event) => setGroupInfoTitle(event.target.value)}
+                      aria-label="Название группы"
+                      disabled={groupManageBusy}
+                    />
+                    <button
+                      type="button"
+                      className="t-group-info-save"
+                      onClick={saveGroupInfoTitle}
+                      disabled={groupManageBusy || !groupInfoTitle.trim() || groupInfoTitle.trim() === openConvo_.name}
+                    >
+                      {groupManageBusy && groupManageAction === "title" ? "Сохраняем…" : "Сохранить"}
+                    </button>
+                  </div>
+                </div>
+                <div className="t-group-info-card">
+                  <div className="t-group-info-label">Участники</div>
+                  <div className="t-group-info-member-count">Всего: {(openConvo_.participants || []).length}</div>
+                  {(openConvo_.participants || []).map((participant) => (
+                    <div className="t-group-info-member" key={participant.id}>
+                      <div className="t-group-info-member-avatar" style={{ background: solidFor(participant.name) }}>{participant.avatarInitials}</div>
+                      <div className="t-group-info-member-meta">
+                        <strong>{participant.name}</strong>
+                        <span>{participant.handle ? "@" + participant.handle : ""}</span>
+                      </div>
+                      {participant.id === openConvo_.ownerUserId && <span className="t-group-info-owner">Создатель</span>}
+                    </div>
+                  ))}
+                </div>
+                <div className="t-group-info-card">
+                  <div className="t-group-info-label">Добавить участников</div>
+                  <input
+                    className="t-group-invite-search"
+                    value={groupInviteQuery}
+                    onChange={(event) => setGroupInviteQuery(event.target.value)}
+                    placeholder="Поиск по имени или @нику"
+                    aria-label="Поиск пользователей для добавления"
+                    disabled={groupManageBusy}
+                  />
+                  <div className="t-group-invite-list">
+                    {userList.length === 0 ? (
+                      <div className="t-settings-side-note">Загружаем пользователей…</div>
+                    ) : userList
+                      .filter((candidate) => !(openConvo_.participants || []).some((participant) => participant.id === candidate.id))
+                      .filter((candidate) => !groupInviteQuery.trim() || `${candidate.name} ${candidate.handle}`.toLowerCase().includes(groupInviteQuery.trim().toLowerCase()))
+                      .map((candidate) => (
+                        <button
+                          type="button"
+                          key={candidate.id}
+                          className={"t-group-user" + (groupInviteSelected.includes(candidate.id) ? " selected" : "")}
+                          onClick={() => toggleGroupInvite(candidate.id)}
+                          disabled={groupManageBusy}
+                        >
+                          <span className="t-group-user-main">
+                            <strong>{candidate.name}</strong>
+                            <span>{candidate.handle}</span>
+                          </span>
+                          <span className="t-group-check">{groupInviteSelected.includes(candidate.id) ? "✓" : ""}</span>
+                        </button>
+                      ))}
+                    {userList.length > 0 && !(userList.some((candidate) => (
+                      !(openConvo_.participants || []).some((participant) => participant.id === candidate.id)
+                      && (!groupInviteQuery.trim() || `${candidate.name} ${candidate.handle}`.toLowerCase().includes(groupInviteQuery.trim().toLowerCase()))
+                    ))) && <div className="t-settings-side-note">Новых пользователей не найдено</div>}
+                  </div>
+                  <button
+                    type="button"
+                    className="t-group-info-save"
+                    onClick={addGroupMembers}
+                    disabled={groupManageBusy || groupInviteSelected.length === 0}
+                  >
+                    {groupManageBusy && groupManageAction === "members" ? "Добавляем…" : `Добавить выбранных (${groupInviteSelected.length})`}
+                  </button>
+                </div>
+                {openConvo_.isCreator && (
+                  <div className="t-group-info-card">
+                    <button type="button" className="t-group-info-danger" onClick={deleteGroup} disabled={groupManageBusy}>
+                      Удалить группу
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
+            <div className="t-thread" id="t-thread" style={(groupInfoOpen && openConvo_.isGroup) || (dmInfoOpen && !openConvo_.isGroup) ? { display: "none" } : undefined}>
               <div className="t-thread-head">
                 <button className="t-back-btn" onClick={closeConvo}><ArrowLeft size={16} /></button>
-                <div className="t-thread-peer-avatar" style={!openConvo_.avatarUrl ? { background: solidFor(openConvo_.name) } : undefined} onClick={() => openPeerMedia(openConvo_.peerUserId)}>{openConvo_.avatarUrl ? <img src={openConvo_.avatarUrl} alt="" onError={imgErr} /> : openConvo_.avatarInitials}
-                  {presenceInfo(openConvo_.lastSeen).online && <span className="t-online-dot" />}
+                <div
+                  className="t-thread-peer-avatar"
+                  style={!openConvo_.avatarUrl ? { background: solidFor(openConvo_.name) } : undefined}
+                  onClick={openConvo_.isGroup ? openGroupInfo : openDmInfo}
+                  onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openConvo_.isGroup ? openGroupInfo() : openDmInfo(); } }}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={openConvo_.isGroup ? "Информация о группе" : "Информация о собеседнике"}
+                >
+                  {openConvo_.isGroup ? <Users size={18} /> : (openConvo_.avatarUrl ? <img src={openConvo_.avatarUrl} alt="" onError={imgErr} /> : openConvo_.avatarInitials)}
+                  {!openConvo_.isGroup && presenceInfo(openConvo_.lastSeen).online && <span className="t-online-dot" />}
                 </div>
                 <div className="t-thread-peer">
-                  <div className="t-thread-name tap-serif" onClick={() => openProfile(openConvo_.peerUserId)}>{openConvo_.name}</div>
-                  <div className={"t-thread-status" + (openConvo_.peerTyping ? " typing" : (presenceInfo(openConvo_.lastSeen).online ? " on" : ""))}>{openConvo_.peerTyping ? "печатает…" : (presenceInfo(openConvo_.lastSeen).label || (openConvo_.e2ee ? "🔒 Зашифровано" : "Открытый диалог"))}</div>
+                  <div className="t-thread-name tap-serif" onClick={openConvo_.isGroup ? openGroupInfo : () => openProfile(openConvo_.peerUserId)}>{openConvo_.name}</div>
+                  <div className={"t-thread-status" + (!openConvo_.isGroup && openConvo_.peerTyping ? " typing" : (!openConvo_.isGroup && presenceInfo(openConvo_.lastSeen).online ? " on" : ""))}>
+                    {openConvo_.isGroup
+                      ? `${(openConvo_.participants || []).length} участников`
+                      : (openConvo_.peerTyping ? "печатает…" : (presenceInfo(openConvo_.lastSeen).label || (openConvo_.e2ee ? "🔒 Зашифровано" : "Открытый диалог")))}
+                  </div>
                 </div>
               </div>
               <div className="t-thread-divider" />
-              <div className="t-thread-body">
+              <div className="t-thread-body" ref={chatLogRef}>
                 {openConvo_.messages.length === 0 && (
                   <div className="t-thread-empty">
                     <div className="t-thread-empty-mark">💬</div>
@@ -7197,13 +8103,67 @@ function TapApp() {
                     </React.Fragment>
                   ) : (
                     <React.Fragment>
-                      <button className="t-chat-poll-toggle" type="button" onClick={() => setChatPollOpen((open) => !open)} title="Создать голосование" aria-label="Создать голосование"><Plus size={16} /></button>
-                      <label className="t-msg-attach" title="Прикрепить фото, аудио или файл">
-                        <Paperclip size={17} />
-                        <input type="file" onChange={handleMsgMediaFile} hidden />
-                      </label>
+                      <div className="t-chat-actions" ref={chatActionsRef}>
+                        <button
+                          className="t-chat-actions-toggle"
+                          type="button"
+                          onClick={() => setChatActionsOpen((open) => !open)}
+                          aria-label="Добавить медиа или голосование"
+                          aria-haspopup="menu"
+                          aria-expanded={chatActionsOpen}
+                          title="Добавить"
+                        >
+                          <Plus size={18} />
+                        </button>
+                        {chatActionsOpen && (
+                          <div className="t-chat-actions-menu" role="menu" aria-label="Добавить в сообщение">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setChatActionsOpen(false);
+                                if (chatMediaInputRef.current) chatMediaInputRef.current.click();
+                              }}
+                            >
+                              <Paperclip size={16} />
+                              Фото, видео или файл
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={openConvo_.isGroup}
+                              aria-pressed={chatPollOpen}
+                              title={openConvo_.isGroup ? "Голосования доступны только в личных чатах" : undefined}
+                              onClick={() => {
+                                setChatActionsOpen(false);
+                                setChatPollOpen((open) => !open);
+                              }}
+                            >
+                              <PollIcon size={16} />
+                              {chatPollOpen ? "Скрыть голосование" : "Создать голосование"}
+                            </button>
+                          </div>
+                        )}
+                        <input ref={chatMediaInputRef} type="file" onChange={handleMsgMediaFile} hidden />
+                      </div>
                       <button className="t-mic-btn" onClick={startVoice} title="Голосовое сообщение"><Mic size={17} /></button>
-                      <input placeholder="Сообщение" value={draftMsg} onChange={(e) => setConvoDraft(openConvoId, e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") sendMessage(); }} />
+                      <textarea
+                        ref={chatInputRef}
+                        rows={1}
+                        placeholder="Сообщение"
+                        value={draftMsg}
+                        onChange={(e) => {
+                          setConvoDraft(openConvoId, e.target.value);
+                          e.currentTarget.style.height = "auto";
+                          e.currentTarget.style.height = Math.min(e.currentTarget.scrollHeight, 140) + "px";
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey) {
+                            e.preventDefault();
+                            sendMessage();
+                          }
+                        }}
+                      />
                       <button onClick={() => sendMessage()} disabled={!draftMsg.trim() && !msgMedia.url}><Send size={15} /></button>
                     </React.Fragment>
                   )}
@@ -7229,6 +8189,9 @@ function TapApp() {
                 </React.Fragment>
                 )}
               </div>
+            </div>
+              </main>
+            </div>
             </div>
             </AppBoundary>
           )}
@@ -7610,10 +8573,79 @@ function TapApp() {
                   <div className="t-settings-row">
                     <div className="t-settings-info">
                       <div className="t-settings-row-title">Двухфакторная аутентификация</div>
-                      <div className="t-settings-row-sub">Код из приложения или с почты при входе</div>
+                      <div className="t-settings-row-sub">Код из приложения-аутентификатора при входе</div>
                     </div>
-                    <button className="t-settings-link" onClick={() => { setSettingsOpen(false); window.location.href = "/2fa"; }}>Настроить</button>
+                    <button className="t-settings-link" onClick={() => { setSettingsOpen(false); window.location.href = "/2fa"; }}>{totpEnabled ? "Управлять" : "Настроить"}</button>
                   </div>
+                  {totpSetupOpen && (
+                    <div className="t-settings-group" style={{ padding: 16, border: "1px solid var(--border)", borderRadius: 12, marginTop: 10 }}>
+                      <div className="t-settings-row-title">{totpEnabled ? "Двухфакторная аутентификация включена" : "Подключение приложения-аутентификатора"}</div>
+                      {!totpStatusLoaded && <p className="t-settings-row-sub">Проверяем настройки безопасности…</p>}
+                      {totpStatusLoaded && !totpEnabled && !totpSetup && (
+                        <>
+                          <div className="t-settings-row-sub">Для подтверждения настройки введите пароль аккаунта.</div>
+                          <input
+                            type="password"
+                            value={totpPassword}
+                            onChange={(event) => setTotpPassword(event.target.value)}
+                            autoComplete="current-password"
+                            placeholder="Пароль аккаунта"
+                            className="t-input"
+                          />
+                          <button className="t-btn-solid" disabled={totpBusy || !totpPassword} onClick={beginTotpSetup}>
+                            {totpBusy ? "…" : "Продолжить"}
+                          </button>
+                        </>
+                      )}
+                      {totpStatusLoaded && !totpEnabled && totpSetup && (
+                        <>
+                          <p className="t-settings-row-sub">Отсканируйте QR-код в приложении-аутентификаторе или введите ключ вручную.</p>
+                          <img src={totpSetup.qrCode} alt="QR-код настройки приложения-аутентификатора" style={{ width: 220, maxWidth: "100%", background: "#fff", padding: 8, borderRadius: 8 }} />
+                          <code style={{ display: "block", overflowWrap: "anywhere", margin: "10px 0" }}>{totpSetup.secret}</code>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            value={totpCode}
+                            onChange={(event) => setTotpCode(event.target.value)}
+                            placeholder="Код из приложения"
+                            maxLength={6}
+                            className="t-input"
+                          />
+                          <button className="t-btn-solid" disabled={totpBusy || totpCode.length !== 6} onClick={confirmTotpSetup}>
+                            {totpBusy ? "…" : "Подтвердить и включить"}
+                          </button>
+                        </>
+                      )}
+                      {totpStatusLoaded && totpEnabled && (
+                        <>
+                          <p className="t-settings-row-sub">Для отключения введите текущий код приложения или одноразовый код восстановления.</p>
+                          <input
+                            type="text"
+                            autoComplete="one-time-code"
+                            value={totpCode}
+                            onChange={(event) => setTotpCode(event.target.value)}
+                            placeholder="Код подтверждения"
+                            maxLength={32}
+                            className="t-input"
+                          />
+                          <button className="t-btn-ghost" disabled={totpBusy || !totpCode} onClick={disableTotp}>
+                            {totpBusy ? "…" : "Отключить 2FA"}
+                          </button>
+                        </>
+                      )}
+                      {totpError && <p className="form-error">{totpError}</p>}
+                      {recoveryCodes.length > 0 && (
+                        <div style={{ marginTop: 12 }}>
+                          <strong>Сохраните коды восстановления — каждый действует один раз.</strong>
+                          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6, marginTop: 8 }}>
+                            {recoveryCodes.map((code) => <code key={code}>{code}</code>)}
+                          </div>
+                          <button className="t-btn-ghost" style={{ marginTop: 10 }} onClick={() => setRecoveryCodes([])}>Я сохранил коды</button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <div className="t-settings-row">
                     <div className="t-settings-info">
                       <div className="t-settings-row-title">Смена пароля</div>
@@ -7702,8 +8734,8 @@ function TapApp() {
       )}
 
       {groupCreateOpen && (
-        <div className="t-modal-backdrop" onClick={() => !groupCreating && setGroupCreateOpen(false)}>
-          <form className="t-modal t-group-modal" onClick={(e) => e.stopPropagation()} onSubmit={createGroupChat}>
+        <div className="t-modal-backdrop chat-group-modal-backdrop" onClick={() => !groupCreating && setGroupCreateOpen(false)}>
+          <form className="t-modal t-group-modal chat-group-modal" onClick={(e) => e.stopPropagation()} onSubmit={createGroupChat}>
             <div className="t-modal-close"><button type="button" onClick={() => setGroupCreateOpen(false)} disabled={groupCreating}><X size={16} /></button></div>
             <div className="t-settings-title">Новый групповой чат</div>
             <div className="t-settings-side-note">Выберите минимум двух участников.</div>

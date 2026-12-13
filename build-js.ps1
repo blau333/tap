@@ -6,11 +6,18 @@ $babel = Join-Path $root "node_modules\.bin\babel.cmd"
 $terser = Join-Path $root "node_modules\.bin\terser.cmd"
 
 # Transpile the JSX app and update both the browser-loaded development bundle
-# and the minified release bundle. Sources live in client-src/ so static output
-# is the only browser-facing copy.
-& $babel "client-src/tap-app.jsx" -o "static/tap-app.js" | Out-Null
-& $terser "static/tap-app.js" -c passes=2 -m -o "static/tap-app.min.js"
+# and the minified release bundle. Never leave the readable transpiled source
+# in the public static directory.
+$transpiled = Join-Path $env:TEMP "tap-app-$PID.js"
+& $babel "client-src/tap-app.jsx" -o $transpiled | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Babel failed to compile client-src/tap-app.jsx" }
+& $terser $transpiled -c passes=2 -m -o "static/tap-app.js"
+if ($LASTEXITCODE -ne 0) { throw "Terser failed to minify the app bundle" }
+Copy-Item "static/tap-app.js" "static/tap-app.min.js" -Force
+Remove-Item $transpiled -Force
+if (Test-Path "static\tap-app.jsx") { Remove-Item "static\tap-app.jsx" -Force }
 Copy-Item "button-animation.css" "static\button-animation.css" -Force
+Copy-Item "chat-style.css" "static\chat-style.css" -Force
 Copy-Item "client-src\e2ee.js" "static\e2ee.js" -Force
 & $terser "client-src/e2ee.js" -c passes=2 -m -o "static/e2ee.min.js"
 & $terser "client-src/webauthn.js" -c passes=2 -m -o "static/webauthn.min.js"
@@ -54,4 +61,4 @@ window.BlobImg = BlobImg;
   [System.IO.File]::WriteAllText((Join-Path $root "static\blobatar.js"), $out, $enc)
 }
 
-Write-Output "OK: static/tap-app.min.js, static/e2ee.min.js, static/webauthn.min.js, static/blobatar.js"
+Write-Output "OK: minified app bundles and static/blobatar.js"
